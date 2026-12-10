@@ -4,80 +4,280 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Report Defect — Infinity City OS</title>
+<meta name="description" content="Submit a citizen road defect photo and live GPS location with automatic EXIF privacy stripping, Gemini multimodal triage, emergency escalation, and offline queue support.">
+<meta name="theme-color" content="#080F1D">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="/static/tokens.css">
+<script>
+  window.gm_authFailure = function () {
+    window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+  };
+  (function () {
+    var origErr = console.error;
+    console.error = function () {
+      origErr.apply(console, arguments);
+      var msg = Array.prototype.slice.call(arguments).map(function (a) { return String(a); }).join(" ");
+      if (msg.indexOf("OverQuotaMapError") !== -1 || msg.indexOf("QuotaExceededError") !== -1) {
+        window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+      }
+    };
+  })();
+</script>
 <style>
-  main { max-width: 720px; margin: 0 auto; padding: 36px 20px 80px; }
+  main { max-width: 740px; margin: 0 auto; padding: 36px 20px 80px; }
   .step { padding: 22px; margin-top: 16px; }
   .step h3 { font-family: var(--cd-heading); font-weight: 400; font-size: 26px; margin: 4px 0 10px; color: var(--cd-ivory); }
-  #preview { width: 100%; max-height: 320px; object-fit: cover; border-radius: 8px; margin-top: 12px; display: none; border: 1px solid var(--cd-border); }
+  .preview-frame {
+    position: relative;
+    margin-top: 12px;
+    display: none;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--cd-border);
+    background: var(--cd-black);
+  }
+  #preview { width: 100%; max-height: 320px; object-fit: cover; display: block; }
+  .reticle-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .reticle-caption {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 8px;
+    background: rgba(5, 9, 20, 0.82);
+    color: var(--cd-ivory);
+    font-family: var(--cd-mono);
+    font-size: 11px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(200, 169, 107, 0.4);
+    text-align: center;
+  }
   #miniMap { width: 100%; height: 220px; border-radius: 8px; margin-top: 14px; border: 1px solid var(--cd-border); background: #050914; }
-  #out { white-space: pre-wrap; font-family: var(--cd-mono); font-size: 12px; line-height: 1.7; margin-top: 14px; }
+  #out, #triageOut { white-space: pre-wrap; font-family: var(--cd-mono); font-size: 12px; line-height: 1.7; margin-top: 12px; }
   .ok { color: var(--cd-gold); }
   .bad { color: #e7b7a6; }
+  .hero-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  textarea { width: 100%; color: var(--cd-ivory); background: var(--cd-black); border: 1px solid var(--cd-border); border-radius: 8px; padding: 10px 12px; font: inherit; font-size: 14px; min-height: 76px; resize: vertical; }
+  textarea:focus-visible { outline: 2px solid var(--cd-gold); outline-offset: 2px; }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+  .emerg-box {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid rgba(217, 119, 87, 0.45);
+    background: rgba(217, 119, 87, 0.08);
+    border-radius: 8px;
+    margin-top: 12px;
+    font-size: 13px;
+    color: var(--cd-ivory);
+  }
+  .emerg-box input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    min-height: 18px;
+    accent-color: #d97757;
+  }
+  @media (max-width: 640px) { .field-row { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
+<a class="skip-link" href="#main-content">Skip to report form</a>
+<div id="gmpQuotaBanner" class="gmp-quota-banner" role="alert">
+  <span>
+    Google Maps Platform quota reached. If you are the app owner, visit
+    <a href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors" target="_blank" rel="noopener noreferrer">maps developer site</a>
+    for instructions to update your account.
+  </span>
+</div>
+<div id="offlineBanner" class="offline-banner" role="status" aria-live="polite"></div>
+
 <header class="hdr">
   <div class="wrap">
     <a class="wordmark" href="/">Infinity City OS</a>
     <nav aria-label="Primary">
-      <a href="/#map-sec">Map Explorer</a>
-      <a href="/#priorities">Priority Queue</a>
-      <a href="/#models">Model Stack</a>
-      <a href="/report">Report Defect</a>
+      <a href="/#map-sec" data-i18n="nav_map">Map Explorer</a>
+      <a href="/#priorities" data-i18n="nav_queue">Priority Queue</a>
+      <a href="/#authority" data-i18n="nav_authority">Authority</a>
+      <a href="/#twin" data-i18n="nav_twin">Digital Twin</a>
+      <a href="/crew" data-i18n="nav_crew">Crew Portal</a>
+      <a href="/docs" data-i18n="nav_docs">API Docs</a>
+      <a href="/report" aria-current="page" data-i18n="nav_report">Report Defect</a>
     </nav>
-    <div class="hdr-action">
+    <div class="hdr-controls">
+      <button class="btn-ghost" id="firebaseAuthBtn" type="button" data-i18n="cta_signin">Sign In</button>
       <a class="btn-ghost" href="/">Back to Map</a>
     </div>
   </div>
 </header>
 
-<main>
-  <div class="meta-line">Citizen Observation · Ahmedabad Pilot Corridor</div>
-  <h1 class="h2" style="margin-top:8px">Report a <em>road defect</em></h1>
-  <p style="color:var(--cd-muted);margin:10px 0 0">Stand 1–1.5 m from the pothole, keep the full cavity in frame, and hold steady. Hidden photo EXIF metadata is stripped on upload before multi-model verification.</p>
+<main id="main-content">
+  <div class="hero-controls">
+    <div class="meta-line" id="reportAuthLine">Citizen Observation · Ahmedabad Pilot Corridor</div>
+    <div style="display:flex;align-items:center;gap:6px" role="group" aria-label="Language selector">
+      <button class="btn-ghost active" type="button" data-lang-btn="en">EN</button>
+      <button class="btn-ghost" type="button" data-lang-btn="hi">हिन्दी</button>
+      <button class="btn-ghost" type="button" data-lang-btn="gu">ગુજરાતી</button>
+      <button class="btn-ghost" id="installAppBtn" type="button" data-i18n="btn_install" style="display:none">Install App</button>
+    </div>
+  </div>
+
+  <h1 class="h2" style="margin-top:4px"><span data-i18n="report_title_pre">Report a </span><em data-i18n="report_title_em">road defect</em></h1>
+  <p style="color:var(--cd-muted);margin:10px 0 0" data-i18n="report_lead">Stand 1–1.5 m from the pothole, keep the full cavity in frame, and hold steady. Hidden photo EXIF metadata is stripped before multi-model verification.</p>
 
   <section class="panel step" style="padding-top:22px">
-    <div class="meta-line">Step 1 · Capture Observation</div>
-    <h3>Photograph defect</h3>
-    <input id="photo" type="file" accept="image/*" capture="environment" aria-label="Take or choose a photo">
-    <img id="preview" alt="Preview of your uploaded defect photo" referrerPolicy="no-referrer">
+    <div class="meta-line">Step 1 · Capture &amp; Categorize Observation</div>
+    <h3 data-i18n="step1_title">Photograph defect</h3>
+    <input id="photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" aria-label="Take or choose a JPEG, PNG, or WebP photo">
+    <div id="previewFrame" class="preview-frame">
+      <img id="preview" alt="Preview of your uploaded defect photo" referrerpolicy="no-referrer">
+      <div class="reticle-overlay" aria-hidden="true">
+        <svg width="82%" height="78%" viewBox="0 0 260 160" fill="none">
+          <rect x="8" y="8" width="244" height="144" rx="10" stroke="#C8A96B" stroke-width="1.5" stroke-dasharray="8 6" opacity="0.9"/>
+          <line x1="120" y1="80" x2="140" y2="80" stroke="#C8A96B" stroke-width="1.5"/>
+          <line x1="130" y1="70" x2="130" y2="90" stroke="#C8A96B" stroke-width="1.5"/>
+        </svg>
+        <div class="reticle-caption" data-i18n="capture_guide">Align defect inside the gold frame · Optional 8.5–15 cm card/coin improves depth calibration</div>
+      </div>
+    </div>
+    <div id="qualityPrecheck" class="meta-line" aria-live="polite" style="margin-top:8px"></div>
+
+    <div class="field-row">
+      <div>
+        <label class="meta-line" for="categorySelect" style="display:block;margin-bottom:6px">Civic Issue Category</label>
+        <select id="categorySelect" style="width:100%">
+          <option value="pothole">Asphalt Pothole / Crater</option>
+          <option value="open_manhole">Open / Damaged Manhole (4h Emergency)</option>
+          <option value="road_collapse">Road Edge Collapse (4h Emergency)</option>
+          <option value="fallen_tree">Fallen Tree Blocking Lane (4h Emergency)</option>
+          <option value="drainage_overflow">Drainage / Waterlogging Overflow</option>
+        </select>
+      </div>
+      <div>
+        <label class="meta-line" for="scaleSelect" style="display:block;margin-bottom:6px">Scale Reference Marker (optional)</label>
+        <select id="scaleSelect" style="width:100%">
+          <option value="">None (estimate from framing)</option>
+          <option value="2.5">Coin placed nearby (2.5 cm)</option>
+          <option value="8.5">ID / Transit Card (8.5 cm)</option>
+          <option value="15">Municipal Scale Card (15 cm)</option>
+        </select>
+      </div>
+    </div>
+
+    <div style="margin-top:12px">
+      <button class="btn-ghost" id="triagePreviewBtn" type="button" style="width:100%;min-height:38px" data-i18n="btn_triage" disabled>Run Gemini Triage Preview</button>
+    </div>
+
+    <label class="emerg-box" for="emergencyCheck">
+      <input id="emergencyCheck" type="checkbox">
+      <span data-i18n="emergency_label">Mark Immediate Emergency (Open Manhole / Tree / Collapse — 4h SLA)</span>
+    </label>
+
+    <div id="triageOut" aria-live="polite"></div>
+
+    <div style="margin-top:16px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px">
+        <label class="meta-line" for="noteInput">Road Landmark / Voice Description (optional)</label>
+        <button class="btn-ghost" id="voiceBtn" type="button" style="min-height:32px;padding:4px 10px;font-size:12px" data-i18n="btn_voice">Voice Note</button>
+      </div>
+      <textarea id="noteInput" maxlength="500" placeholder="e.g. Deep cavity near BRTS crossing on CG Road…"></textarea>
+      <div class="meta-line" id="voiceStatus" aria-live="polite" style="margin-top:4px"></div>
+    </div>
   </section>
 
   <section class="panel step" style="padding-top:22px">
     <div class="meta-line">Step 2 · Live Geospatial Lock</div>
-    <h3>Anchor live GPS position</h3>
+    <h3 data-i18n="step2_title">Anchor live GPS position</h3>
     <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
-      <button class="btn" id="geo" type="button">Acquire Live GPS</button>
-      <span id="geoout" class="meta-line">Not shared yet</span>
+      <button class="btn" id="geo" type="button" data-i18n="btn_geo">Acquire Live GPS</button>
+      <button class="btn-ghost" id="usePilotCenterBtn" type="button">Use CG Road Pilot Pin</button>
+      <span id="geoout" class="meta-line" aria-live="polite">Tap map or click Acquire Live GPS</span>
     </div>
-    <div id="miniMap" aria-label="Live location preview map"></div>
+    <div id="miniMap" role="region" aria-label="Live location preview map" tabindex="0"></div>
   </section>
 
   <section class="panel step" style="padding-top:22px">
-    <div class="meta-line">Step 3 · Submit to City Node</div>
-    <h3>Verify &amp; dispatch</h3>
-    <label class="meta-line" for="token" style="display:block;margin-bottom:6px">Pilot Bearer Token</label>
-    <input id="token" placeholder="Paste citizen bearer token" autocomplete="off">
-    <div style="margin-top:16px">
-      <button class="btn" id="send" type="button" disabled>Send Observation</button>
+    <div class="meta-line">Step 3 · Submit or Queue Offline</div>
+    <h3 data-i18n="step3_title">Verify &amp; dispatch</h3>
+    <label class="meta-line" for="token" style="display:block;margin-bottom:6px">Citizen Bearer Token (or auto-issue pilot token)</label>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+      <input id="token" placeholder="Paste citizen bearer token" autocomplete="off" style="flex:1 1 260px">
+      <button class="btn-ghost" id="issueDevTokenBtn" type="button">Get Pilot Token</button>
+    </div>
+    <div id="turnstileHost" style="margin-top:12px"></div>
+    <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:16px">
+      <button class="btn" id="send" type="button" disabled data-i18n="btn_send">Send Observation</button>
+      <button class="btn-ghost" id="syncQueueBtn" type="button" style="display:none">Sync Queued Reports (0)</button>
     </div>
     <div id="out" aria-live="polite"></div>
   </section>
 
-  <p class="meta-line" style="margin-top:20px;line-height:1.7">Reports enter as AI-screened observations until corroborated by a second citizen or independent field verifier.</p>
+  <p class="meta-line" style="margin-top:20px;line-height:1.7">Reports enter as AI-screened observations until corroborated by a second citizen or independent field verifier. Verified observations earn +25 to +40 civic points on the community leaderboard.</p>
 </main>
 
 <script src="/vendor/leaflet/leaflet.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/pwa-client.js"></script>
+<script type="module" src="/static/firebase-client.js"></script>
 <script>
 (function () {
   let pos = null;
   let pin = null;
+  let turnstileToken = "";
+  let firebaseUser = null;
   const $ = (id) => document.getElementById(id);
+
+  window.addEventListener("gmp-quota-exceeded", () => {
+    const b = $("gmpQuotaBanner");
+    if (b) b.classList.add("show");
+  });
+
+  window.ICOSI18n.applyI18n();
+  window.ICOSPwa.initPwaUi("installAppBtn", "offlineBanner");
+  document.querySelectorAll("[data-lang-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => window.ICOSI18n.setLang(btn.getAttribute("data-lang-btn")));
+  });
+
+  function wireFirebase() {
+    if (!window.ICOSFirebase) {
+      setTimeout(wireFirebase, 120);
+      return;
+    }
+    const authBtn = $("firebaseAuthBtn");
+    const authLine = $("reportAuthLine");
+    window.ICOSFirebase.onAuthChange((user, ready) => {
+      firebaseUser = user;
+      if (!ready) {
+        authBtn.style.display = "none";
+        return;
+      }
+      if (user) {
+        authBtn.textContent = "Sign Out";
+        authLine.textContent = `Signed in as ${user.displayName || user.email} · Firestore sync active`;
+      } else {
+        authBtn.textContent = window.ICOSI18n.t("cta_signin") || "Sign In";
+        authLine.textContent = "Citizen Observation · Ahmedabad Pilot Corridor";
+      }
+    });
+    authBtn.addEventListener("click", async () => {
+      if (firebaseUser) await window.ICOSFirebase.signOutUser();
+      else await window.ICOSFirebase.signInGoogle();
+    });
+  }
+  wireFirebase();
 
   const miniMap = L.map("miniMap", { zoomControl: true }).setView([23.039, 72.560], 15);
   L.tileLayer("/api/v1/map/tiles/voyager/{z}/{x}/{y}{r}.png", {
@@ -85,16 +285,221 @@
     maxZoom: 19,
   }).addTo(miniMap);
 
-  const ready = () => { $("send").disabled = !($("photo").files[0] && pos); };
+  const ready = () => {
+    const hasFile = Boolean($("photo").files[0]);
+    $("triagePreviewBtn").disabled = !hasFile;
+    $("send").disabled = !(hasFile && pos);
+  };
+
+  async function setAnchorPoint(lat, lon, acc = 12) {
+    pos = { latitude: lat, longitude: lon, accuracy: acc };
+    $("geoout").textContent = `${lat.toFixed(5)}, ${lon.toFixed(5)} (±${Math.round(acc)} m)`;
+    if (pin) miniMap.removeLayer(pin);
+    pin = L.circleMarker([lat, lon], {
+      radius: 9,
+      color: "#F4F3EF",
+      weight: 2.5,
+      fillColor: "#C8A96B",
+      fillOpacity: 1,
+    }).addTo(miniMap);
+    miniMap.setView([lat, lon], 16);
+    ready();
+    try {
+      const g = await fetch(`/api/v1/city/geocode?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`).then((r) => r.json());
+      if (g && g.quota_exceeded) {
+        window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+      }
+      if (g && g.road) {
+        const area = g.neighbourhood ? ` (${g.neighbourhood})` : "";
+        $("geoout").textContent += ` · ${g.road}${area}`;
+      }
+    } catch {}
+  }
+
+  miniMap.on("click", (e) => {
+    setAnchorPoint(e.latlng.lat, e.latlng.lng, 12);
+  });
+
+  $("usePilotCenterBtn").addEventListener("click", () => {
+    setAnchorPoint(23.0385, 72.5595, 8);
+  });
+
+  $("categorySelect").addEventListener("change", () => {
+    const cat = $("categorySelect").value;
+    if (cat === "open_manhole" || cat === "road_collapse" || cat === "fallen_tree") {
+      $("emergencyCheck").checked = true;
+    }
+  });
+
+  async function refreshOfflineQueueCount() {
+    const items = await window.ICOSOfflineQueue.listQueuedReports();
+    const btn = $("syncQueueBtn");
+    if (items.length > 0) {
+      btn.style.display = "inline-flex";
+      btn.textContent = `Sync Queued Reports (${items.length})`;
+    } else {
+      btn.style.display = "none";
+    }
+  }
+  refreshOfflineQueueCount();
+
+  window.addEventListener("online", async () => {
+    const res = await window.ICOSOfflineQueue.flushQueuedReports(() => $("token").value.trim());
+    if (res.synced > 0) {
+      $("out").innerHTML = `<span class="ok"></span>`;
+      $("out").firstChild.textContent = `Synced ${res.synced} queued offline report(s) cleanly.`;
+    }
+    refreshOfflineQueueCount();
+  });
+
+  $("syncQueueBtn").addEventListener("click", async () => {
+    const res = await window.ICOSOfflineQueue.flushQueuedReports(() => $("token").value.trim());
+    $("out").innerHTML = `<span class="ok"></span>`;
+    $("out").firstChild.textContent = `Synced ${res.synced} report(s); ${res.remaining} remaining.`;
+    refreshOfflineQueueCount();
+  });
+
+  function runClientQualityPrecheck(imgEl) {
+    const out = $("qualityPrecheck");
+    if (!out || !imgEl.naturalWidth || !imgEl.naturalHeight) return;
+    const w = 160;
+    const h = Math.max(80, Math.round((imgEl.naturalHeight / imgEl.naturalWidth) * w));
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(imgEl, 0, 0, w, h);
+    const data = ctx.getImageData(0, 0, w, h).data;
+    let sum = 0;
+    const gray = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      const y = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
+      gray[i] = y;
+      sum += y;
+    }
+    const mean = sum / (w * h);
+    let lapVarSum = 0;
+    let count = 0;
+    for (let r = 1; r < h - 1; r++) {
+      for (let col = 1; col < w - 1; col++) {
+        const lap = gray[(r - 1) * w + col] + gray[(r + 1) * w + col] + gray[r * w + col - 1] + gray[r * w + col + 1] - 4 * gray[r * w + col];
+        lapVarSum += lap * lap;
+        count++;
+      }
+    }
+    const sharpness = count ? lapVarSum / count : 0;
+    const issues = [];
+    if (mean < 35) issues.push("too dark");
+    if (mean > 235) issues.push("overexposed");
+    if (sharpness < 60) issues.push("soft / blurry edges");
+    out.className = "meta-line " + (issues.length ? "bad" : "ok");
+    out.textContent = issues.length
+      ? `Pre-flight check: ${issues.join(", ")} (${Math.round(imgEl.naturalWidth)}×${Math.round(imgEl.naturalHeight)}px, sharpness ${Math.round(sharpness)}) — retake steadier shot if rejected.`
+      : `Pre-flight check passed: Sharp & well-lit (${Math.round(imgEl.naturalWidth)}×${Math.round(imgEl.naturalHeight)}px, luminance ${Math.round(mean)}, sharpness ${Math.round(sharpness)}).`;
+  }
 
   $("photo").addEventListener("change", () => {
     const f = $("photo").files[0];
     if (f) {
-      $("preview").src = URL.createObjectURL(f);
-      $("preview").style.display = "block";
+      const url = URL.createObjectURL(f);
+      $("preview").onload = () => runClientQualityPrecheck($("preview"));
+      $("preview").src = url;
+      $("previewFrame").style.display = "block";
+    } else {
+      $("previewFrame").style.display = "none";
+      $("qualityPrecheck").textContent = "";
     }
     ready();
   });
+
+  $("triagePreviewBtn").addEventListener("click", async () => {
+    const f = $("photo").files[0];
+    if (!f) return;
+    $("triageOut").textContent = "Running Stage-1 CV + Gemini multimodal triage…";
+    const fd = new FormData();
+    fd.append("image", f);
+    fd.append("category", $("categorySelect").value);
+    fd.append("emergency", String($("emergencyCheck").checked));
+    const note = $("noteInput").value.trim();
+    if (note) fd.append("note", note);
+    try {
+      const r = await fetch("/api/v1/triage", { method: "POST", body: fd });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      if (j.category && $("categorySelect").querySelector(`option[value="${j.category}"]`)) {
+        $("categorySelect").value = j.category;
+      }
+      if (j.is_emergency) $("emergencyCheck").checked = true;
+      $("triageOut").innerHTML = `<span class="ok"></span>`;
+      $("triageOut").firstChild.textContent =
+        `Triage: ${j.category} · Severity: ${j.severity} (${Math.round((j.confidence || 0) * 100)}%)\n` +
+        `Department: ${j.department} · Emergency: ${j.is_emergency ? "YES (4h SLA)" : "Standard"}\n` +
+        `Suggested Action: ${j.suggested_action || "Inspect carriageway"}\n` +
+        `Chain: ${(j.model_chain || []).join(" -> ")} (Stage-2: ${j.stage2?.status || "local"})`;
+    } catch (e) {
+      $("triageOut").innerHTML = `<span class="bad"></span>`;
+      $("triageOut").firstChild.textContent = "Triage error: " + e.message;
+    }
+  });
+
+  $("issueDevTokenBtn").addEventListener("click", async () => {
+    $("out").textContent = "Issuing pilot citizen token…";
+    try {
+      const r = await fetch("/api/v1/auth/dev-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user: firebaseUser?.uid || "citizen_web", role: "citizen" }),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || "token_unavailable");
+      $("token").value = j.token;
+      $("out").textContent = "Pilot citizen session token ready in memory.";
+    } catch (e) {
+      $("out").textContent = "Token error: " + e.message;
+    }
+  });
+
+  $("voiceBtn").addEventListener("click", () => {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      $("voiceStatus").textContent = "Speech recognition unavailable in this browser; please type landmark details.";
+      return;
+    }
+    const rec = new SpeechRec();
+    const langMap = { en: "en-IN", hi: "hi-IN", gu: "gu-IN" };
+    rec.lang = langMap[window.ICOSI18n.getLang()] || "en-IN";
+    rec.interimResults = false;
+    $("voiceStatus").textContent = `Listening (${rec.lang})…`;
+    rec.onresult = (evt) => {
+      const transcript = evt.results?.[0]?.[0]?.transcript || "";
+      $("noteInput").value = ($("noteInput").value ? $("noteInput").value + " " : "") + transcript;
+      $("voiceStatus").textContent = "Voice note transcribed.";
+    };
+    rec.onerror = (evt) => {
+      $("voiceStatus").textContent = "Voice capture unavailable: " + (evt.error || "error");
+    };
+    rec.start();
+  });
+
+  fetch("/api/v1/health").then((r) => r.json()).then((h) => {
+    if (h && h.turnstile_site_key) {
+      const s = document.createElement("script");
+      s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js";
+      s.async = true;
+      s.defer = true;
+      s.onload = () => {
+        if (window.turnstile) {
+          window.turnstile.render("#turnstileHost", {
+            sitekey: h.turnstile_site_key,
+            theme: "dark",
+            callback: (tok) => { turnstileToken = tok; },
+          });
+        }
+      };
+      document.head.appendChild(s);
+    }
+  }).catch(() => {});
 
   $("geo").addEventListener("click", () => {
     if (!navigator.geolocation) {
@@ -102,44 +507,71 @@
       return;
     }
     $("geoout").textContent = "Acquiring GPS…";
-    navigator.geolocation.getCurrentPosition(async (p) => {
-      pos = p.coords;
-      $("geoout").textContent = `${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)} (±${Math.round(pos.accuracy)} m)`;
-      if (pin) miniMap.removeLayer(pin);
-      pin = L.circleMarker([pos.latitude, pos.longitude], {
-        radius: 9,
-        color: "#F4F3EF",
-        weight: 2.5,
-        fillColor: "#C8A96B",
-        fillOpacity: 1,
-      }).addTo(miniMap);
-      miniMap.setView([pos.latitude, pos.longitude], 16);
-      ready();
-      try {
-        const g = await fetch(`/api/v1/city/geocode?lat=${encodeURIComponent(pos.latitude)}&lon=${encodeURIComponent(pos.longitude)}`).then((r) => r.json());
-        if (g && g.road) {
-          const area = g.neighbourhood ? ` (${g.neighbourhood})` : "";
-          $("geoout").textContent += ` · ${g.road}${area}`;
-        }
-      } catch {}
-    }, (e) => {
-      $("geoout").textContent = "Could not get location: " + e.message;
-    }, { enableHighAccuracy: true, timeout: 15000 });
+    navigator.geolocation.getCurrentPosition(
+      (p) => setAnchorPoint(p.coords.latitude, p.coords.longitude, p.coords.accuracy),
+      (e) => { $("geoout").textContent = "Could not get location: " + e.message; },
+      { enableHighAccuracy: true, timeout: 15000 }
+    );
   });
 
   $("send").addEventListener("click", async () => {
+    const file = $("photo").files[0];
+    if (!file || !pos) return;
+    const note = $("noteInput").value.trim();
+    const category = $("categorySelect").value;
+    const emergency = $("emergencyCheck").checked;
+
+    if (!navigator.onLine) {
+      await window.ICOSOfflineQueue.enqueueReport({
+        imageBlob: file,
+        fileName: file.name,
+        lat: pos.latitude,
+        lon: pos.longitude,
+        accuracy_m: pos.accuracy,
+        note,
+        queuedAt: Date.now(),
+      });
+      $("out").innerHTML = `<span class="ok"></span>`;
+      $("out").firstChild.textContent = window.ICOSI18n.t("offline_queued");
+      refreshOfflineQueueCount();
+      return;
+    }
+
+    let token = $("token").value.trim();
+    if (!token) {
+      try {
+        const tResp = await fetch("/api/v1/auth/dev-token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user: firebaseUser?.uid || "citizen_web", role: "citizen" }),
+        });
+        if (tResp.ok) {
+          const tj = await tResp.json();
+          token = tj.token || "";
+          $("token").value = token;
+        }
+      } catch {}
+    }
+
     const fd = new FormData();
-    fd.append("image", $("photo").files[0]);
-    fd.append("lat", pos.latitude);
-    fd.append("lon", pos.longitude);
-    fd.append("accuracy_m", pos.accuracy);
-    fd.append("captured_at", Date.now() / 1000);
+    fd.append("image", file);
+    fd.append("lat", String(pos.latitude));
+    fd.append("lon", String(pos.longitude));
+    fd.append("accuracy_m", String(pos.accuracy));
+    fd.append("captured_at", String(Date.now() / 1000));
     fd.append("device_id", "web");
-    $("out").textContent = "Screening photo & anchoring location…";
+    fd.append("category", category);
+    fd.append("emergency", String(emergency));
+    const scaleVal = $("scaleSelect").value;
+    if (scaleVal) fd.append("reference_scale_cm", scaleVal);
+    if (note) fd.append("note", note);
+    if (turnstileToken) fd.append("turnstile_token", turnstileToken);
+
+    $("out").textContent = "Screening photo, running triage & anchoring location…";
     try {
       const r = await fetch("/api/v1/reports", {
         method: "POST",
-        headers: { Authorization: "Bearer " + $("token").value.trim() },
+        headers: { Authorization: "Bearer " + token },
         body: fd,
       });
       const j = await r.json();
@@ -148,16 +580,55 @@
         $("out").firstChild.textContent = `Error: ${j.error || r.status}`;
         return;
       }
+
+      let syncNote = "";
+      if (j.decision === "accepted" && firebaseUser && window.ICOSFirebase) {
+        try {
+          const fbRes = await window.ICOSFirebase.recordReportInFirestore({
+            reportId: j.report_id,
+            problemId: j.problem_id,
+            category: j.ai?.category || category,
+            severity: j.ai?.severity || "medium",
+            department: j.department || j.ai?.department || "Road Engineering",
+            suggestedAction: j.suggested_action || j.ai?.suggested_action,
+            isEmergency: Boolean(j.is_emergency),
+            aiModel: j.ai?.model_version,
+            confidence: j.ai?.confidence,
+            note,
+            lat: pos.latitude,
+            lon: pos.longitude,
+          });
+          if (fbRes?.synced) {
+            syncNote = ` · Synced to Firestore (total points: ${fbRes.points})`;
+          }
+        } catch (fbErr) {
+          syncNote = ` · Cloud sync note: ${fbErr.message || "skipped"}`;
+        }
+      }
+
       const chain = j.ensemble && Array.isArray(j.ensemble.model_chain) ? ` [${j.ensemble.model_chain.join(" -> ")}]` : "";
+      const trackLink = j.problem_id ? ` · Track: ${window.location.origin}/track/${j.problem_id}` : "";
+      const deptPart = j.department ? ` · Dept: ${j.department} (${j.sla_hours || 48}h SLA)` : "";
       const t = j.decision === "accepted"
-        ? `Accepted — ${j.new_problem ? "new problem " : "joined existing problem "}${j.problem_id}${chain}`
+        ? `Accepted — ${j.new_problem ? "new problem " : "joined existing problem "}${j.problem_id}${deptPart}${chain}${trackLink}${syncNote}`
         : j.decision === "needs_review"
           ? `Received — queued for officer review.${chain}`
           : `Not accepted: ${(j.reasons || []).join(", ")}`;
       $("out").innerHTML = `<span class="${j.decision === "rejected" ? "bad" : "ok"}"></span>`;
       $("out").firstChild.textContent = t;
     } catch (e) {
-      $("out").textContent = "Network error: " + e.message;
+      await window.ICOSOfflineQueue.enqueueReport({
+        imageBlob: file,
+        fileName: file.name,
+        lat: pos.latitude,
+        lon: pos.longitude,
+        accuracy_m: pos.accuracy,
+        note,
+        queuedAt: Date.now(),
+      });
+      $("out").innerHTML = `<span class="ok"></span>`;
+      $("out").firstChild.textContent = `Network unavailable (${e.message}). ${window.ICOSI18n.t("offline_queued")}`;
+      refreshOfflineQueueCount();
     }
   });
 })();

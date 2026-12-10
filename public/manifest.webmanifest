@@ -1,0 +1,47 @@
+{
+  "id": "/",
+  "name": "Infinity City OS — Cloud Dynasty",
+  "short_name": "InfinityOS",
+  "description": "Open-source civic road defect intelligence: live Ahmedabad corridor map, AI screening, duplicate clustering, and verified municipal repairs.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#080F1D",
+  "background_color": "#030509",
+  "categories": ["government", "utilities", "navigation"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Report Pothole",
+      "short_name": "Report",
+      "url": "/report",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "API Explorer",
+      "short_name": "Docs",
+      "url": "/docs",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

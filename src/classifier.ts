@@ -15,12 +15,32 @@ export const FEATURE_NAMES = [
 
 export const MIN_AREA_RATIO = 0.004;
 
+export type DefectClass =
+  | "pothole"
+  | "alligator_crack"
+  | "longitudinal_crack"
+  | "transverse_crack"
+  | "rutting_patch"
+  | "open_manhole"
+  | "weathering"
+  | "none";
+
+export interface DefectGeometryEstimate {
+  estimated_width_cm: number;
+  estimated_depth_cm: number;
+  estimated_area_m2: number;
+  estimated_asphalt_liters: number;
+  reference_scale_detected: boolean;
+}
+
 export interface Detection {
   label: "pothole" | "no_pothole";
+  damage_class: DefectClass;
   confidence: number;
   severity: "none" | "low" | "medium" | "high" | "critical";
   severity_score: number;
   bbox: [number, number, number, number] | null;
+  geometry: DefectGeometryEstimate | null;
   model_version: string;
   features: Record<string, number | string>;
 }
@@ -32,9 +52,33 @@ export function levelForScore(score: number): "low" | "medium" | "high" | "criti
   return "critical";
 }
 
-export function severityFrom(areaRatio: number, depth: number): [number, "low" | "medium" | "high" | "critical"] {
+export function severityFrom(
+  areaRatio: number,
+  depth: number,
+): [number, "low" | "medium" | "high" | "critical"] {
   const score = 0.6 * Math.min(1.0, areaRatio / 0.25) + 0.4 * Math.min(1.0, depth / 60.0);
   return [score, levelForScore(score)];
+}
+
+export function estimateDefectGeometry(
+  areaRatio: number,
+  depthMetric: number,
+  referenceScaleCm?: number | null,
+): DefectGeometryEstimate {
+  // Standard 1.2m camera-to-pavement capture assumptions calibrated against reference scale when provided
+  const fovAreaM2 =
+    referenceScaleCm && referenceScaleCm > 0 ? Math.min(4.0, (referenceScaleCm / 15) * 1.44) : 1.44;
+  const areaM2 = Math.max(0.01, areaRatio * fovAreaM2);
+  const equivDiameterCm = Math.round(Math.sqrt((4 * areaM2) / Math.PI) * 100);
+  const depthCm = Math.round(Math.max(1.5, Math.min(18.0, (depthMetric / 55.0) * 10.5)) * 10) / 10;
+  const volumeLiters = Math.round(areaM2 * (depthCm / 100) * 1000 * 1.15 * 10) / 10;
+  return {
+    estimated_width_cm: equivDiameterCm,
+    estimated_depth_cm: depthCm,
+    estimated_area_m2: Math.round(areaM2 * 1000) / 1000,
+    estimated_asphalt_liters: volumeLiters,
+    reference_scale_detected: Boolean(referenceScaleCm && referenceScaleCm > 0),
+  };
 }
 
 export function bboxFraction(
@@ -89,11 +133,46 @@ function morphOp(mask: Uint8Array, w: number, h: number, kRadius: number, erode:
   return out;
 }
 
+export function classifyMorphologyClass(params: {
+  areaRatio: number;
+  depth: number;
+  circularity: number;
+  fillExtent: number;
+  aspectRatio: number;
+  componentCount: number;
+}): DefectClass {
+  const { areaRatio, depth, circularity, fillExtent, aspectRatio, componentCount } = params;
+  if (depth >= 58 && circularity >= 0.45 && fillExtent >= 0.58) {
+    return "open_manhole";
+  }
+  if (aspectRatio >= 2.8 && fillExtent < 0.45) {
+    return "longitudinal_crack";
+  }
+  if (aspectRatio <= 0.36 && fillExtent < 0.45) {
+    return "transverse_crack";
+  }
+  if (componentCount >= 4 && fillExtent < 0.5 && areaRatio >= 0.02) {
+    return "alligator_crack";
+  }
+  if (areaRatio >= 0.14 && depth < 32 && fillExtent >= 0.65) {
+    return "rutting_patch";
+  }
+  if (depth < 24 && circularity < 0.25) {
+    return "weathering";
+  }
+  return "pothole";
+}
+
 export async function extractFeatures(img: DecodedImage): Promise<{
   vec: number[];
   areaRatio: number;
   depth: number;
   bbox: [number, number, number, number] | null;
+  componentCount: number;
+  aspectRatio: number;
+  circularity: number;
+  fillExtent: number;
+  referenceCardCue: boolean;
 }> {
   const { data: gs, info } = await sharp(img.raw)
     .grayscale()
@@ -110,9 +189,14 @@ export async function extractFeatures(img: DecodedImage): Promise<{
   const bg = sorted[Math.floor(n / 2)];
 
   const rawMask = new Uint8Array(n);
+  let brightPatchPixels = 0;
   for (let i = 0; i < n; i++) {
     rawMask[i] = bg - gs[i] > 22 ? 1 : 0;
+    if (gs[i] - bg > 62) brightPatchPixels++;
   }
+  const brightRatio = brightPatchPixels / Math.max(n, 1);
+  // Small bright white scale card or coin marker heuristic (0.4% to 4% frame area)
+  const referenceCardCue = brightRatio >= 0.004 && brightRatio <= 0.045;
 
   // Morph open (3x3) then close (5x5)
   const opened = morphOp(morphOp(rawMask, w, h, 1, true), w, h, 1, false);
@@ -121,6 +205,7 @@ export async function extractFeatures(img: DecodedImage): Promise<{
   // Connected components (8-connected)
   const labels = new Int32Array(n);
   let curLabel = 0;
+  let significantComponents = 0;
   let bestLabel = 0;
   let bestArea = 0;
   let bestBounds: [number, number, number, number] = [0, 0, 0, 0];
@@ -160,6 +245,9 @@ export async function extractFeatures(img: DecodedImage): Promise<{
           }
         }
       }
+      if (tail / n >= MIN_AREA_RATIO * 0.5) {
+        significantComponents++;
+      }
       if (tail > bestArea) {
         bestArea = tail;
         bestLabel = curLabel;
@@ -170,13 +258,34 @@ export async function extractFeatures(img: DecodedImage): Promise<{
 
   const zero = new Array(FEATURE_NAMES.length).fill(0);
   if (bestLabel === 0) {
-    return { vec: zero, areaRatio: 0, depth: 0, bbox: null };
+    return {
+      vec: zero,
+      areaRatio: 0,
+      depth: 0,
+      bbox: null,
+      componentCount: 0,
+      aspectRatio: 1,
+      circularity: 0,
+      fillExtent: 0,
+      referenceCardCue,
+    };
   }
 
   const areaRatio = bestArea / n;
   const [, , bw, bh] = bestBounds;
+  const aspectRatio = bh > 0 ? bw / bh : 1;
   if (areaRatio < MIN_AREA_RATIO) {
-    return { vec: zero, areaRatio, depth: 0, bbox: bestBounds };
+    return {
+      vec: zero,
+      areaRatio,
+      depth: 0,
+      bbox: bestBounds,
+      componentCount: significantComponents,
+      aspectRatio,
+      circularity: 0,
+      fillExtent: 0,
+      referenceCardCue,
+    };
   }
 
   const comp = new Uint8Array(n);
@@ -209,10 +318,7 @@ export async function extractFeatures(img: DecodedImage): Promise<{
       const idx = y * w + x;
       if (comp[idx] === 1) {
         const isBoundary =
-          comp[idx - 1] === 0 ||
-          comp[idx + 1] === 0 ||
-          comp[idx - w] === 0 ||
-          comp[idx + w] === 0;
+          comp[idx - 1] === 0 || comp[idx + 1] === 0 || comp[idx - w] === 0 || comp[idx + w] === 0;
         if (isBoundary) {
           perimeter++;
           const gx =
@@ -263,7 +369,17 @@ export async function extractFeatures(img: DecodedImage): Promise<{
     rimDelta / 10.0,
     fillExtent,
   ];
-  return { vec, areaRatio, depth, bbox: bestBounds };
+  return {
+    vec,
+    areaRatio,
+    depth,
+    bbox: bestBounds,
+    componentCount: significantComponents,
+    aspectRatio,
+    circularity,
+    fillExtent,
+    referenceCardCue,
+  };
 }
 
 export class PotholeClassifier {
@@ -278,19 +394,34 @@ export class PotholeClassifier {
     return 1.0 / (1.0 + Math.exp(-clamped));
   }
 
-  async predict(img: DecodedImage): Promise<Detection> {
-    const { vec, areaRatio, depth, bbox } = await extractFeatures(img);
-    const feats: Record<string, number | string> = {};
+  async predict(img: DecodedImage, referenceScaleCm?: number | null): Promise<Detection> {
+    const {
+      vec,
+      areaRatio,
+      depth,
+      bbox,
+      componentCount,
+      aspectRatio,
+      circularity,
+      fillExtent,
+      referenceCardCue,
+    } = await extractFeatures(img);
+    const feats: Record<string, number | string> = {
+      component_count: componentCount,
+      aspect_ratio: Math.round(aspectRatio * 100) / 100,
+    };
     for (let i = 0; i < FEATURE_NAMES.length; i++) {
       feats[FEATURE_NAMES[i]] = Math.round(vec[i] * 10000) / 10000;
     }
     if (!vec.some((v) => v !== 0)) {
       return {
         label: "no_pothole",
+        damage_class: "none",
         confidence: 0.9,
         severity: "none",
         severity_score: 0.0,
         bbox,
+        geometry: null,
         model_version: this.modelVersion,
         features: { rule: "no_significant_dark_region", ...feats },
       };
@@ -298,22 +429,39 @@ export class PotholeClassifier {
     const p = this.predictProba(vec);
     if (p >= MODEL_WEIGHTS.threshold) {
       const [score, lvl] = severityFrom(areaRatio, depth);
+      const damageClass = classifyMorphologyClass({
+        areaRatio,
+        depth,
+        circularity,
+        fillExtent,
+        aspectRatio,
+        componentCount,
+      });
+      const geom = estimateDefectGeometry(
+        areaRatio,
+        depth,
+        referenceScaleCm ?? (referenceCardCue ? 15 : null),
+      );
       return {
         label: "pothole",
+        damage_class: damageClass,
         confidence: p,
         severity: lvl,
         severity_score: score,
         bbox,
+        geometry: geom,
         model_version: this.modelVersion,
         features: feats,
       };
     }
     return {
       label: "no_pothole",
+      damage_class: "none",
       confidence: 1.0 - p,
       severity: "none",
       severity_score: 0.0,
       bbox,
+      geometry: null,
       model_version: this.modelVersion,
       features: feats,
     };

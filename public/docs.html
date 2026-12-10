@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API Documentation — Infinity City OS</title>
+<meta name="description" content="Interactive OpenAPI 3.1 reference for Infinity City OS civic infrastructure endpoints, Open311, GeoJSON, and Ed25519 federation.">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/tokens.css">
+<style>
+  main { max-width: 1120px; margin: 0 auto; padding: 36px clamp(16px, 3vw, 48px) 80px; }
+  .ep-card { padding: 18px 20px; margin-top: 14px; }
+  .ep-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  .method { font-family: var(--cd-mono); font-size: 12px; font-weight: 600; color: var(--cd-gold); }
+  .ep-path { font-family: var(--cd-mono); font-size: 14px; color: var(--cd-ivory); }
+  pre { background: var(--cd-black); border: 1px solid var(--cd-border); border-radius: 8px; padding: 12px; overflow-x: auto; font-family: var(--cd-mono); font-size: 12px; color: var(--cd-silver); margin: 12px 0 0; max-height: 240px; }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main-content">Skip to API documentation</a>
+<header class="hdr">
+  <div class="wrap">
+    <a class="wordmark" href="/">Infinity City OS</a>
+    <nav aria-label="Primary">
+      <a href="/#map-sec">Map Explorer</a>
+      <a href="/#priorities">Priority Queue</a>
+      <a href="/crew">Crew Portal</a>
+      <a href="/docs" aria-current="page">API Docs</a>
+      <a href="/report">Report Defect</a>
+    </nav>
+    <div class="hdr-action">
+      <a class="btn" href="/api/v1/openapi.json" target="_blank" rel="noopener">OpenAPI JSON</a>
+    </div>
+  </div>
+</header>
+
+<main id="main-content">
+  <div class="meta-line">OpenAPI 3.1.0 · Public Civic Infrastructure Specification</div>
+  <h1 class="h2" style="margin-top:8px">City Node <em>REST &amp; Open Standards API</em></h1>
+  <p style="color:var(--cd-muted);max-width:66ch;margin:10px 0 0">Live interactive contract for Open311 v2, GeoJSON, Ed25519 signed bundles, ward analytics, citizen corroboration, and EXIF-stripped photo triage.</p>
+  <div id="endpoints" style="margin-top:24px" aria-live="polite">Loading specification…</div>
+</main>
+
+<script>
+(async function () {
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  try {
+    const spec = await fetch("/api/v1/openapi.json").then((r) => r.json());
+    const root = document.getElementById("endpoints");
+    const cards = [];
+    for (const [pathStr, ops] of Object.entries(spec.paths || {})) {
+      for (const [method, meta] of Object.entries(ops)) {
+        const mUpper = method.toUpperCase();
+        const isPublicGet = mUpper === "GET" && !pathStr.includes("{");
+        cards.push(`
+          <article class="panel ep-card">
+            <div class="ep-head">
+              <div>
+                <span class="method">${esc(mUpper)}</span>
+                <span class="ep-path">${esc(pathStr)}</span>
+                <div style="color:var(--cd-muted);font-size:13px;margin-top:4px">${esc(meta.summary || "")}</div>
+              </div>
+              ${isPublicGet ? `<button class="btn-ghost try-btn" type="button" data-path="${esc(pathStr)}">Try GET</button>` : `<span class="meta-line">${meta.security ? "Bearer token required" : "Parameterized"}</span>`}
+            </div>
+            <pre id="out-${esc(pathStr.replace(/[^a-z0-9]/gi, "_"))}" style="display:none"></pre>
+          </article>
+        `);
+      }
+    }
+    root.innerHTML = cards.join("");
+    root.querySelectorAll(".try-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const p = btn.dataset.path;
+        const pre = document.getElementById("out-" + p.replace(/[^a-z0-9]/gi, "_"));
+        pre.style.display = "block";
+        pre.textContent = "Fetching " + p + "…";
+        try {
+          const r = await fetch(p);
+          const txt = await r.text();
+          pre.textContent = txt.slice(0, 1400) + (txt.length > 1400 ? "\n… (truncated)" : "");
+        } catch (err) {
+          pre.textContent = "Request failed: " + err.message;
+        }
+      });
+    });
+  } catch (err) {
+    document.getElementById("endpoints").textContent = "Could not load OpenAPI schema: " + err.message;
+  }
+})();
+</script>
+</body>
+</html>

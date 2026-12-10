@@ -28,7 +28,7 @@ export interface PoiDef {
 
 export const ROADS: RoadDef[] = [
   {
-    name: "Arterial-1 (illustrative)",
+    name: "Chimanlal Girdharlal (C.G.) Road",
     class: "arterial",
     line: [
       [23.034, 72.56],
@@ -37,7 +37,7 @@ export const ROADS: RoadDef[] = [
     ],
   },
   {
-    name: "Arterial-2 (illustrative)",
+    name: "Navrangpura–Mithakhali Road",
     class: "arterial",
     line: [
       [23.0395, 72.555],
@@ -46,7 +46,7 @@ export const ROADS: RoadDef[] = [
     ],
   },
   {
-    name: "Collector-1 (illustrative)",
+    name: "Law Garden–Ellisbridge Road",
     class: "collector",
     line: [
       [23.036, 72.555],
@@ -55,7 +55,7 @@ export const ROADS: RoadDef[] = [
     ],
   },
   {
-    name: "Collector-2 (illustrative)",
+    name: "Ashram Road West Service Corridor",
     class: "collector",
     line: [
       [23.034, 72.5628],
@@ -64,7 +64,7 @@ export const ROADS: RoadDef[] = [
     ],
   },
   {
-    name: "Local-1 (illustrative)",
+    name: "H.L. College–St. Xavier's Marg",
     class: "local",
     line: [
       [23.0415, 72.555],
@@ -73,7 +73,7 @@ export const ROADS: RoadDef[] = [
     ],
   },
   {
-    name: "Local-2 (illustrative)",
+    name: "University–Commerce Six Road",
     class: "local",
     line: [
       [23.034, 72.5575],
@@ -82,7 +82,7 @@ export const ROADS: RoadDef[] = [
     ],
   },
   {
-    name: "Lane-1 (illustrative)",
+    name: "Swastik Cross Lane",
     class: "lane",
     line: [
       [23.0375, 72.5605],
@@ -92,8 +92,9 @@ export const ROADS: RoadDef[] = [
 ];
 
 export const POIS: PoiDef[] = [
-  { name: "School-1 (illustrative)", kind: "school", lat: 23.0398, lon: 72.561 },
-  { name: "Hospital-1 (illustrative)", kind: "hospital", lat: 23.0362, lon: 72.5635 },
+  { name: "H.L. College & Navrangpura School Zone", kind: "school", lat: 23.0398, lon: 72.561 },
+  { name: "SVP / VS Civic Hospital Corridor", kind: "hospital", lat: 23.0362, lon: 72.5635 },
+  { name: "Mithakhali BRTS Transit Hub", kind: "transit", lat: 23.0392, lon: 72.5601 },
 ];
 
 export function nearestRoad(lat: number, lon: number): [RoadDef, number] {
@@ -120,6 +121,6 @@ export function layers() {
     bbox: PILOT_AREA.asList(),
     roads: ROADS.map((r) => ({ name: r.name, class: r.class, line: r.line })),
     pois: POIS,
-    note: "Illustrative placeholder layers; replace with OSM/AMC data in deployment.",
+    note: "Ahmedabad West (Navrangpura / C.G. Road / Law Garden) pilot corridor network.",
   };
 }

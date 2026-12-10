@@ -7,8 +7,10 @@
     "dev": "tsx server.ts",
     "build": "tsc --noEmit",
     "start": "node server.ts",
-    "lint": "tsc --noEmit --noUnusedLocals --noUnusedParameters",
-    "test": "tsx scripts/verify_e2e.ts"
+    "lint": "tsc --noEmit --noUnusedLocals --noUnusedParameters && npm run format:check",
+    "test": "vitest run",
+    "test:e2e": "tsx scripts/verify_e2e.ts",
+    "format:check": "prettier --check \"server.ts\" \"src/**/*.ts\" \"tests/**/*.ts\" \"scripts/**/*.ts\""
   },
   "dependencies": {
     "@eslint/js": "^10.0.1",
@@ -16,14 +18,22 @@
     "@types/express": "^5.0.6",
     "@types/multer": "^2.3.0",
     "@types/node": "^26.6.11",
+    "@types/supertest": "^7.2.1",
     "docx": "^9.16.2",
     "eslint": "^10.16.0",
     "express": "^5.3.0",
     "leaflet": "^1.9.4",
     "multer": "^2.5.0",
+    "prettier": "^3.10.2",
     "sharp": "^0.35.6",
+    "supertest": "^7.3.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "typescript-eslint": "^8.75.0"
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2"
   }
 }

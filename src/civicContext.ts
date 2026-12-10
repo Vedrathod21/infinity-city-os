@@ -28,7 +28,8 @@ export interface GeocodeResult {
   road: string;
   neighbourhood: string | null;
   display_name: string | null;
-  source: "osm-nominatim-live" | "osm-nominatim-cached" | "local-pilot-fallback";
+  source: "google-geocoding-v4" | "osm-nominatim-live" | "osm-nominatim-cached" | "local-pilot-fallback";
+  quota_exceeded?: boolean;
   fallback_reason?: string;
 }
 
@@ -36,6 +37,11 @@ let cachedWeather: { expiresAt: number; value: WeatherContext } | null = null;
 const geocodeCache = new Map<string, GeocodeResult>();
 let lastNominatimRequestAt = 0;
 let nominatimQueue: Promise<unknown> = Promise.resolve();
+
+export function getGoogleMapsApiKey(): string | null {
+  const key = process.env.VITE_GOOGLE_MAPS_API_KEY?.trim() || process.env.GOOGLE_MAPS_API_KEY?.trim();
+  return key || null;
+}
 
 function classifyMoistureRisk(
   precipMm: number | null,
@@ -145,6 +151,71 @@ export async function getAhmedabadWeather(): Promise<WeatherContext> {
   }
 }
 
+async function tryGoogleReverseGeocode(
+  lat: number,
+  lon: number,
+  localRoadName: string,
+  apiKey: string,
+): Promise<{ result?: GeocodeResult; quotaExceeded?: boolean }> {
+  const url = new URL("https://geocode.googleapis.com/v4/geocode/location");
+  url.searchParams.append("location.latitude", lat.toFixed(6));
+  url.searchParams.append("location.longitude", lon.toFixed(6));
+  url.searchParams.append("languageCode", "en");
+
+  try {
+    const resp = await fetch(url.toString(), {
+      method: "GET",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": apiKey,
+        "X-Goog-FieldMask": "results.placeId,results.formattedAddress,results.addressComponents",
+        "X-Goog-Maps-Solution-ID": "gmp_mcp_codeassist_v1_aistudio",
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+
+    if (resp.status === 429) {
+      return { quotaExceeded: true };
+    }
+    if (!resp.ok) {
+      const payload = (await resp.json().catch(() => null)) as { error?: { status?: string } } | null;
+      if (payload?.error?.status === "RESOURCE_EXHAUSTED") {
+        return { quotaExceeded: true };
+      }
+      return {};
+    }
+    const data = (await resp.json()) as {
+      results?: Array<{
+        formattedAddress?: string;
+        addressComponents?: Array<{
+          longText?: string;
+          types?: string[];
+        }>;
+      }>;
+    };
+    const first = data.results?.[0];
+    if (!first) return {};
+    const comps = first.addressComponents || [];
+    const route = comps.find((c) => c.types?.includes("route"))?.longText;
+    const hood =
+      comps.find((c) => c.types?.includes("sublocality_level_1") || c.types?.includes("neighborhood"))
+        ?.longText || null;
+
+    return {
+      result: {
+        lat,
+        lon,
+        road: route || localRoadName,
+        neighbourhood: hood,
+        display_name: first.formattedAddress || null,
+        source: "google-geocoding-v4",
+      },
+    };
+  } catch {
+    return {};
+  }
+}
+
 export async function reverseGeocodeCivic(lat: number, lon: number): Promise<GeocodeResult> {
   if (!validCoord(lat, lon)) {
     throw new ValidationError("coordinates_invalid", "coordinates_invalid");
@@ -156,6 +227,18 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
     return { ...hit, source: "osm-nominatim-cached" };
   }
 
+  let googleQuotaExceeded = false;
+  const gmapsKey = getGoogleMapsApiKey();
+  if (gmapsKey && PILOT_AREA.contains(lat, lon)) {
+    const gm = await tryGoogleReverseGeocode(lat, lon, localRoad.name, gmapsKey);
+    if (gm.quotaExceeded) {
+      googleQuotaExceeded = true;
+    } else if (gm.result) {
+      geocodeCache.set(key, gm.result);
+      return gm.result;
+    }
+  }
+
   if (!PILOT_AREA.contains(lat, lon)) {
     return {
       lat,
@@ -164,6 +247,7 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
       neighbourhood: null,
       display_name: null,
       source: "local-pilot-fallback",
+      quota_exceeded: googleQuotaExceeded || undefined,
       fallback_reason: "outside_pilot_area",
     };
   }
@@ -210,6 +294,7 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
         neighbourhood,
         display_name: data.display_name ?? null,
         source: "osm-nominatim-live",
+        quota_exceeded: googleQuotaExceeded || undefined,
       };
       geocodeCache.set(key, res);
       return res;
@@ -221,6 +306,7 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
         neighbourhood: null,
         display_name: null,
         source: "local-pilot-fallback",
+        quota_exceeded: googleQuotaExceeded || undefined,
         fallback_reason: err instanceof Error ? err.message : "nominatim_unavailable",
       };
     }
@@ -306,7 +392,10 @@ export async function searchCivicPlaces(rawQuery: string): Promise<SearchPlaceRe
       }>;
       const mapped: SearchPlaceResult[] = rows
         .map((row) => ({
-          name: String(row.display_name ?? "").split(",").slice(0, 3).join(","),
+          name: String(row.display_name ?? "")
+            .split(",")
+            .slice(0, 3)
+            .join(","),
           lat: Number(row.lat),
           lon: Number(row.lon),
           type: String(row.type ?? "place"),
@@ -353,7 +442,13 @@ export function getFreeApiCatalogStatus() {
         name: "Google Gemini API (gemini-4-hydrogen)",
         env_var: "GEMINI_API_KEY",
         configured: Boolean(process.env.GEMINI_API_KEY),
-        role: "Stage-2 multimodal second opinion for borderline pothole reports",
+        role: "Stage-2 multimodal JSON triage: category, severity, department, action, emergency escalation",
+      },
+      {
+        name: "Google Maps Platform (Maps JS, Places New, Geocoding v4)",
+        env_var: "VITE_GOOGLE_MAPS_API_KEY",
+        configured: Boolean(getGoogleMapsApiKey()),
+        role: "Interactive Google Map Explorer, Advanced Markers, Place Autocomplete & v4 Reverse Geocoding",
       },
       {
         name: "Hugging Face Inference",

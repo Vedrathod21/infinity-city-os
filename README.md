@@ -1,29 +1,50 @@
 # INFINITY CITY OS — Ahmedabad Pothole Intelligence Prototype
+
+[![CI](https://github.com/cloud-dynasty/infinity-city-os/actions/workflows/ci.yml/badge.svg)](https://github.com/cloud-dynasty/infinity-city-os/actions/workflows/ci.yml)
+
 *Cloud Dynasty — Beyond Boundaries. Beyond Time.*
 
-Open-source civic infrastructure intelligence: citizen photo + GPS -> AI check -> duplicate grouping -> priority -> repair tracking -> independent verification, per-city nodes that share signed open data.
+Open-source civic infrastructure intelligence: citizen photo + GPS -> EXIF strip & AI check -> spatial + visual duplicate grouping -> explainable 6-factor priority -> repair tracking -> independent verification, per-city nodes sharing Ed25519-signed open data.
 
-## Quick start (Node.js 22+)
+## Quick Start (Node.js 22+)
+
 ```bash
 npm install
-npm run build      # TypeScript compile check
-npm run lint       # Strict type & unused-symbol lint
-npm test           # Full 8-step end-to-end verification + live API probe
-npm run dev        # Runs server on 0.0.0.0:3000 (/, /report, /api/v1/*)
+npm run lint       # Strict TypeScript + ESLint check
+npm test           # Vitest unit + Supertest API integration suite
+npm run test:e2e   # 8-step domain lifecycle & live API verification
+npm run build      # TypeScript compile verification
+npm run dev        # Runs server on 0.0.0.0:3000 (/, /report, /docs, /api/v1/*)
 ```
 
-## Architecture & Live Services
-- **Core Civic Engine (`src/`, `server.ts`)**: Offline Sharp quality gate + logistic regression Stage-1 CV triage, spatial + dHash duplicate grouping, 6-factor explainable prioritization, 4-check automated repair verification, SHA-256 tamper-evident audit ledger, and Ed25519 federation bundles.
-- **Geospatial Canvas (`public/dashboard.html`, `public/report.html`)**: Interactive Leaflet command map powered by server-proxied **CARTO Basemaps** (`Dark Atlas`, `Voyager`, and GL style via `/api/v1/map/*`), **OpenStreetMap Nominatim** street search & reverse geocoding, and **Open-Meteo** live Ahmedabad precipitation/moisture risk.
-- **Optional Stage-2 Cloud Escalation (`src/multiModel.ts`)**: When Stage-1 confidence is borderline (`< 0.85`), optional server-side escalation runs in parallel across `GEMINI_API_KEY` (`gemini-4-hydrogen`) and `HF_SECRET_TOKEN2` / `HF_API_TOKEN` (`HF_VISION_MODEL`, defaulting safely to `google/vit-base-patch16-224`).
+## Architecture
+
+```mermaid
+flowchart LR
+  Citizen["Citizen PWA (/report)\nEN / HI / GU · Voice · Offline Queue"] -->|EXIF Strip + Magic Bytes + Zod + RateLimit| API["Express API Server (server.ts)"]
+  API --> CV1["Stage-1 Local CV\nSharp Quality Gate + LogReg"]
+  CV1 -->|Confidence < 0.85| CV2["Stage-2 Cascade (Optional)\nGemini 4 Hydrogen + Hugging Face"]
+  CV1 --> Cluster["Duplicate Clustering\nGPS + dHash Similarity"]
+  CV2 --> Cluster
+  Cluster --> Priority["Explainable 6-Factor Priority\n+ Corridor/Ward Heatmap Analytics"]
+  Priority --> Workflow["Dispatch & 4-Check Repair Verification\nIndependent Verifier Enforcement"]
+  Workflow --> Ledger["SHA-256 Audit Ledger\n+ Ed25519 Federation + Open311 / GeoJSON"]
+  API --> Tiles["Server Tile Proxy (/api/v1/map/*)\nCARTO Voyager/Dark Atlas + Zero-Key Fallback"]
+```
+
+## Key Capabilities
+- **Testing & CI**: Vitest unit tests (`tests/priority_duplicates_audit.test.ts`), Supertest HTTP integration tests (`tests/api.integration.test.ts`), E2E lifecycle checks (`scripts/verify_e2e.ts`), ESLint + Prettier, and GitHub Actions CI (`.github/workflows/ci.yml`).
+- **Accessibility & Multilingual UX**: WCAG AA dark-theme contrast, skip links, keyboard-navigable Leaflet map (`[` / `]` cycling, arrow panning), `<th scope="col">` & table captions, live screen-reader announcements, `prefers-reduced-motion`, and live **English / हिन्दी (Hindi) / ગુજરાતી (Gujarati)** switching.
+- **Security Hardening (`SECURITY.md`)**: Magic-byte validation (`JPEG`/`PNG`/`WebP`), Sharp EXIF privacy stripping, `zod` schema validation, per-IP sliding-window rate limiting (`Retry-After` / HTTP `429`), optional Cloudflare Turnstile human check, CSP, HSTS, and server-only API keys.
+- **Offline-First PWA & Civic Features**: Installable W3C manifest (`manifest.webmanifest`) + Service Worker (`sw.js`), IndexedDB offline citizen report queue, Web Speech API voice notes, citizen "Me Too" corroboration upvotes (`/api/v1/problems/:pid/upvote`), shareable `/track/:pid` links, status notifications, Before/After repair photo slider, corridor heatmap & ward analytics (`/api/v1/analytics/wards`), and interactive OpenAPI 3.1 explorer (`/docs`, `/api/v1/openapi.json`).
 
 ## External Provider Limits (Not Application Bugs)
 - **Hugging Face `HTTP 402` (Free Monthly Credits Exhausted)**: Hugging Face Inference Providers track free monthly credits **per account**, not per token. Adding extra tokens (`HF_SECRET_TOKEN2`) from the same Hugging Face account hits the same exhausted quota (`402`). Switching to a separate Hugging Face account with active credits or upgrading to PRO restores Hugging Face Stage-2 inference immediately.
 - **Gemini `HTTP 503` (Upstream High-Demand Spike)**: Occasional `503 UNAVAILABLE` responses reflect temporary upstream capacity spikes on Google's model servers rather than a defect in the API integration.
 - **Graceful Offline Resilience**: Whenever external Stage-2 cloud providers return `402` or `503`, the Stage-1 local CV pipeline continues handling all citizen submissions, duplicate clustering, and repair verification without interruption.
 
-## What is real vs simulated
-Code, tests, geospatial APIs, and the workflow are real and executed. **Pilot road problems, citizens, crews, and the corridor network in the demo dataset are seeded/synthetic**, and the Stage-1 classifier baseline is trained on synthetic features. See `docs/LIMITATIONS.md` before drawing policy conclusions.
+## What Is Real vs Simulated
+Code, unit/integration/E2E tests, geospatial APIs, and the civic verification workflow are real and executed. **Pilot road problems, citizens, crews, and the corridor network in the demo dataset are seeded/synthetic**, and the Stage-1 classifier baseline is trained on synthetic features. See `docs/LIMITATIONS.md` before drawing policy conclusions.
 
-Layout: `server.ts` · `src/` · `public/` · `scripts/` · `docs/` · `VERIFICATION.txt`.
-License: MIT (provisional; licence choice should be confirmed, e.g. Apache-2.0/AGPL-3.0, before publishing).
+Layout: `server.ts` · `src/` · `tests/` · `public/` · `scripts/` · `docs/` · `SECURITY.md`.
+License: MIT.

@@ -14,7 +14,7 @@ async function makeRoadJpeg(options: { pothole: boolean; blurry?: boolean }): Pr
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const idx = (y * width + x) * channels;
-      const grit = ((x * 73 + y * 137 + ((x ^ y) * 31)) % 42) - 21;
+      const grit = ((x * 73 + y * 137 + (x ^ y) * 31) % 42) - 21;
       let val = 135 + grit;
       // Crisp white lane stripe along top and bottom borders (shared street scene geometry)
       if ((y > 32 && y < 44 && x % 90 < 56) || (y > height - 44 && y < height - 32)) {
@@ -59,7 +59,10 @@ async function runWorkflowSuite() {
   const blurryImg = await makeRoadJpeg({ pothole: true, blurry: true });
 
   // Mutate pixel slightly so potholeImg2 isn't identical SHA-256
-  const potholeImg2Unique = await sharp(potholeImg2).modulate({ brightness: 1.02 }).jpeg({ quality: 91 }).toBuffer();
+  const potholeImg2Unique = await sharp(potholeImg2)
+    .modulate({ brightness: 1.02 })
+    .jpeg({ quality: 91 })
+    .toBuffer();
 
   // Boundary gate test: outside service area must reject (distinct image SHA-256)
   const potholeOutOfBounds = await sharp(potholeImg1).flop().jpeg({ quality: 89 }).toBuffer();
@@ -67,8 +70,8 @@ async function runWorkflowSuite() {
     user: "citizen_a",
     device: "e2e-test",
     imageBytes: potholeOutOfBounds,
-    lat: 23.010,
-    lon: 72.520,
+    lat: 23.01,
+    lon: 72.52,
     accuracyM: 8,
   });
   assert.equal(outRes.decision, "rejected");
@@ -84,8 +87,14 @@ async function runWorkflowSuite() {
     accuracyM: 8,
   });
   assert.equal(blurryRes.decision, "rejected", "Blurry image should be rejected by quality gate");
-  assert.ok(!blurryRes.reasons.includes("outside_service_area"), `Unexpected boundary rejection: ${blurryRes.reasons.join(",")}`);
-  console.log("[PASS] 2. Boundary & image quality gates reject invalid submissions:", blurryRes.reasons.join(", "));
+  assert.ok(
+    !blurryRes.reasons.includes("outside_service_area"),
+    `Unexpected boundary rejection: ${blurryRes.reasons.join(",")}`,
+  );
+  console.log(
+    "[PASS] 2. Boundary & image quality gates reject invalid submissions:",
+    blurryRes.reasons.join(", "),
+  );
 
   // Step 1-3: Citizen A reports genuine pothole
   const repA = await node.submitReport({
@@ -96,12 +105,18 @@ async function runWorkflowSuite() {
     lon: 72.5595,
     accuracyM: 6,
   });
-  assert.equal(repA.decision, "accepted", `Expected accepted decision, got ${repA.decision}: ${repA.reasons.join(",")}`);
+  assert.equal(
+    repA.decision,
+    "accepted",
+    `Expected accepted decision, got ${repA.decision}: ${repA.reasons.join(",")}`,
+  );
   assert.equal(repA.new_problem, true, "First report at location should create new problem");
   assert.ok(repA.problem_id, "Problem ID must be assigned");
   assert.ok(repA.ensemble, "Ensemble provenance must be included");
   const pid = repA.problem_id!;
-  console.log(`[PASS] 3. Citizen A report accepted -> ${pid} (chain: ${repA.ensemble.model_chain.join(" -> ")}, stage2: ${repA.ensemble.stage2.status})`);
+  console.log(
+    `[PASS] 3. Citizen A report accepted -> ${pid} (chain: ${repA.ensemble.model_chain.join(" -> ")}, stage2: ${repA.ensemble.stage2.status})`,
+  );
 
   // Duplicate SHA-256 exact image prevention
   const dupHash = await node.submitReport({
@@ -131,17 +146,32 @@ async function runWorkflowSuite() {
   const detailAfterMerge = node.problemDetail(pid);
   assert.equal(detailAfterMerge.trust, "CONFIRMED", "Two independent citizens must confirm problem trust");
   assert.equal(detailAfterMerge.n_reporters, 2);
-  console.log(`[PASS] 4. Spatial + dHash deduplication merged Citizen B -> ${pid} (trust: ${detailAfterMerge.trust})`);
+  console.log(
+    `[PASS] 4. Spatial + dHash deduplication merged Citizen B -> ${pid} (trust: ${detailAfterMerge.trust})`,
+  );
 
   // Step 7: Admin assigns repair crew
   const assigned = node.assign(pid, "admin_01", "crew_07");
   assert.equal(assigned.status, "ASSIGNED");
 
   // Crew submits repair with clean road image at same coordinates -> passes all 4 checks
-  const claim = await node.claimRepair(pid, "crew_07", cleanRepairedImg, 23.0385, 72.5595, "Hot-mix patch applied");
-  assert.equal(claim.system_check_pass, true, `Repair system checks failed: ${JSON.stringify(claim.checks)}`);
+  const claim = await node.claimRepair(
+    pid,
+    "crew_07",
+    cleanRepairedImg,
+    23.0385,
+    72.5595,
+    "Hot-mix patch applied",
+  );
+  assert.equal(
+    claim.system_check_pass,
+    true,
+    `Repair system checks failed: ${JSON.stringify(claim.checks)}`,
+  );
   assert.equal(claim.status, "REPAIR_CLAIMED");
-  console.log(`[PASS] 5. Repair crew claimed fix with 4/4 automated visual & GPS checks -> ${claim.status}`);
+  console.log(
+    `[PASS] 5. Repair crew claimed fix with 4/4 automated visual & GPS checks -> ${claim.status}`,
+  );
 
   // Independent verifier separation check: crew_07 cannot verify own repair
   assert.throws(
@@ -165,7 +195,9 @@ async function runWorkflowSuite() {
   const tampered = structuredClone(bundle);
   tampered.payload.city = "Tampered";
   assert.equal(verifyFederationBundle(tampered).valid, false);
-  console.log(`[PASS] 7. SHA-256 audit ledger (${chain.length} events) & Ed25519 federation verified (tamper rejected)`);
+  console.log(
+    `[PASS] 7. SHA-256 audit ledger (${chain.length} events) & Ed25519 federation verified (tamper rejected)`,
+  );
 
   // Token RBAC sanity check
   const sec = Buffer.from("e2e-test-secret");
@@ -189,6 +221,18 @@ async function runLiveServerChecks() {
   const endpoints = [
     "/",
     "/report",
+    "/crew",
+    "/firebase-applet-config.json",
+    "/api/v1/metrics",
+    "/api/v1/map/config",
+    "/api/v1/analytics/transparency",
+    "/api/v1/analytics/equity",
+    "/api/v1/analytics/predictions",
+    "/api/v1/digital-twin/segments",
+    "/api/v1/leaderboard",
+    "/api/v1/open-data/problems.csv",
+    "/api/v1/open311/services",
+    "/api/v1/federation/peers",
     "/api/v1/city/weather",
     "/api/v1/city/geocode?lat=23.039&lon=72.560",
     "/api/v1/city/search?q=CG%20Road",
@@ -206,7 +250,10 @@ async function runLiveServerChecks() {
       const ct = r.headers.get("content-type") || "";
       assert.ok(ct.includes("image/png") || ct.includes("image/jpeg"), `Expected image tile from ${ep}`);
       const buf = await r.arrayBuffer();
-      assert.ok(buf.byteLength > 8000, `Expected full map tile (not watermark) at ${ep}, got ${buf.byteLength}`);
+      assert.ok(
+        buf.byteLength > 8000,
+        `Expected full map tile (not watermark) at ${ep}, got ${buf.byteLength}`,
+      );
     }
     if (ep.includes("/map/styles/")) {
       const styleJson = (await r.json()) as { version?: number; sources?: unknown };

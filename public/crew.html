@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crew Field Portal — Infinity City OS</title>
+<meta name="description" content="Municipal field crew workflow for Ahmedabad road defect repairs: task dispatch, GPS distance lock, after-repair photo verification, and automatic 4-check scene matching.">
+<meta name="theme-color" content="#080F1D">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/tokens.css">
+<style>
+  main { max-width: 1180px; margin: 0 auto; padding: 36px clamp(16px, 3vw, 48px) 84px; }
+  .crew-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr);
+    gap: 18px;
+    align-items: start;
+    margin-top: 22px;
+  }
+  .panel-pad { padding: 20px; }
+  .task-row { cursor: pointer; transition: background-color var(--cd-transition); }
+  .task-row:hover { background: rgba(200, 169, 107, 0.08); }
+  .task-row.selected-row { background: rgba(200, 169, 107, 0.14); }
+  .check-list {
+    list-style: none;
+    padding: 0;
+    margin: 12px 0 0;
+    display: grid;
+    gap: 8px;
+  }
+  .check-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    border: 1px solid var(--cd-border);
+    border-radius: 8px;
+    background: var(--cd-black);
+    font-size: 13px;
+  }
+  .pass { color: #8ee0b7; }
+  .fail { color: #e7b7a6; }
+  #crewPreviewWrap {
+    position: relative;
+    margin-top: 10px;
+    display: none;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--cd-border);
+  }
+  #crewPreview { width: 100%; max-height: 220px; object-fit: cover; display: block; }
+  @media (max-width: 960px) { .crew-grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main-content">Skip to crew workflow</a>
+<div id="offlineBanner" class="offline-banner" role="status" aria-live="polite"></div>
+
+<header class="hdr">
+  <div class="wrap">
+    <a class="wordmark" href="/">Infinity City OS</a>
+    <nav aria-label="Primary">
+      <a href="/#map-sec" data-i18n="nav_map">Map Explorer</a>
+      <a href="/#priorities" data-i18n="nav_queue">Priority Queue</a>
+      <a href="/#authority" data-i18n="nav_authority">Authority</a>
+      <a href="/crew" aria-current="page" data-i18n="nav_crew">Crew Portal</a>
+      <a href="/docs" data-i18n="nav_docs">API Docs</a>
+      <a href="/report" data-i18n="nav_report">Report Defect</a>
+    </nav>
+    <div class="hdr-controls">
+      <button class="btn-ghost" id="firebaseAuthBtn" type="button" data-i18n="cta_signin">Sign In</button>
+      <a class="btn-ghost" href="/">Back to Map</a>
+    </div>
+  </div>
+</header>
+
+<main id="main-content">
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px">
+    <div class="meta-line" id="crewAuthLine">Field Operations · Ahmedabad West Pilot Crew</div>
+    <div style="display:flex;gap:6px;align-items:center" role="group" aria-label="Language switcher">
+      <button class="btn-ghost active" type="button" data-lang-btn="en">EN</button>
+      <button class="btn-ghost" type="button" data-lang-btn="hi">हिन्दी</button>
+      <button class="btn-ghost" type="button" data-lang-btn="gu">ગુજરાતી</button>
+    </div>
+  </div>
+
+  <h1 class="h2">Municipal <em>Crew Field Portal</em></h1>
+  <p style="color:var(--cd-muted);max-width:66ch;margin:8px 0 0">Claim assigned defects on site, lock GPS within 40 meters, capture an after-repair photo matching the original framing angle, and clear all 4 automated checks for independent verification.</p>
+
+  <section class="panel panel-pad" style="margin-top:18px">
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:1 1 360px">
+        <label class="sr-only" for="crewUser">Crew ID</label>
+        <input id="crewUser" value="crew01" placeholder="Crew ID" style="width:120px">
+        <label class="sr-only" for="crewToken">Crew Bearer Token</label>
+        <input id="crewToken" placeholder="Crew Bearer token (or click Issue Pilot Crew Token)" style="flex:1 1 220px" autocomplete="off">
+        <button class="btn-ghost" id="issueCrewTokBtn" type="button">Issue Pilot Crew Token</button>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <select id="statusFilterSelect" aria-label="Filter dispatch queue by status" style="width:170px">
+          <option value="ACTIVE">Open + Assigned</option>
+          <option value="ASSIGNED">Assigned Only</option>
+          <option value="OPEN">Open / Unassigned</option>
+        </select>
+        <button class="btn-ghost" id="refreshTasksBtn" type="button">Refresh Queue</button>
+      </div>
+    </div>
+    <div class="meta-line" id="tokenStatus" aria-live="polite" style="margin-top:8px">Pilot mode supports instant HMAC crew &amp; admin test tokens alongside Firebase ID tokens.</div>
+  </section>
+
+  <div class="crew-grid">
+    <section class="panel" style="overflow-x:auto">
+      <table id="crewTable">
+        <caption class="sr-only">Active municipal repair tasks awaiting crew dispatch or completion</caption>
+        <thead>
+          <tr>
+            <th scope="col">Problem</th>
+            <th scope="col">Corridor &amp; Department</th>
+            <th scope="col">Status</th>
+            <th scope="col">Material Est.</th>
+            <th scope="col" style="text-align:right">Priority</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <aside class="panel panel-pad" aria-live="polite">
+      <div class="meta-line">Selected Work Order</div>
+      <h2 class="h2" id="selTitle" style="font-size:28px;margin:4px 0 6px">Select a defect</h2>
+      <div class="meta-line" id="selMeta">Click any row from the dispatch table to inspect coordinates and submit repair proof.</div>
+
+      <div id="assignBox" style="margin-top:14px;display:none">
+        <button class="btn-ghost" id="assignSelfBtn" type="button" style="width:100%">Dispatch / Assign Task to <span id="assignCrewLabel">crew01</span></button>
+      </div>
+
+      <div id="repairFormBox" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--cd-border);display:none">
+        <div class="meta-line" style="margin-bottom:8px">4-Check Repair Verification Upload</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+          <button class="btn-ghost" id="crewGpsBtn" type="button">Acquire Crew GPS</button>
+          <button class="btn-ghost" id="useTaskGpsBtn" type="button">Match Task Coordinates</button>
+        </div>
+        <div class="meta-line" id="crewGpsOut" style="margin-bottom:12px">No crew GPS lock yet.</div>
+
+        <label class="meta-line" for="afterPhoto" style="display:block;margin-bottom:6px">After-Repair Photo (JPEG / PNG / WebP)</label>
+        <input id="afterPhoto" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" style="width:100%">
+        <div id="crewPreviewWrap">
+          <img id="crewPreview" alt="Preview of repaired road surface">
+        </div>
+
+        <label class="meta-line" for="repairNotes" style="display:block;margin:12px 0 6px">Repair Material &amp; Field Notes</label>
+        <input id="repairNotes" placeholder="e.g. Hot-mix asphalt patch compacted & sealed" style="width:100%">
+
+        <button class="btn" id="submitRepairBtn" type="button" style="width:100%;margin-top:14px" disabled>Submit Repair Claim</button>
+      </div>
+
+      <div id="checkResults" style="margin-top:16px"></div>
+    </aside>
+  </div>
+</main>
+
+<script src="/static/i18n.js"></script>
+<script src="/static/pwa-client.js"></script>
+<script type="module" src="/static/firebase-client.js"></script>
+<script>
+(function () {
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const $ = (id) => document.getElementById(id);
+  let problems = [];
+  let selected = null;
+  let crewPos = null;
+
+  window.ICOSI18n.applyI18n();
+  window.ICOSPwa.initPwaUi(null, "offlineBanner");
+  document.querySelectorAll("[data-lang-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => window.ICOSI18n.setLang(btn.getAttribute("data-lang-btn")));
+  });
+
+  $("crewUser").addEventListener("input", () => {
+    $("assignCrewLabel").textContent = $("crewUser").value.trim() || "crew01";
+  });
+
+  async function issueToken(role, user) {
+    const r = await fetch("/api/v1/auth/dev-token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user, role }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+    return j.token;
+  }
+
+  $("issueCrewTokBtn").addEventListener("click", async () => {
+    const crew = $("crewUser").value.trim() || "crew01";
+    try {
+      $("crewToken").value = await issueToken("crew", crew);
+      $("tokenStatus").textContent = `Issued pilot crew token for ${crew}.`;
+    } catch (e) {
+      $("tokenStatus").textContent = `Token error: ${e.message}`;
+    }
+  });
+
+  async function loadTasks() {
+    const all = await fetch("/api/v1/problems").then((r) => r.json());
+    const mode = $("statusFilterSelect").value;
+    problems = all.filter((p) => {
+      if (mode === "ASSIGNED") return p.status === "ASSIGNED";
+      if (mode === "OPEN") return p.status === "OPEN" || p.status === "REOPENED";
+      return p.status === "OPEN" || p.status === "REOPENED" || p.status === "ASSIGNED";
+    });
+    renderTable();
+    if (selected) {
+      const updated = problems.find((p) => p.id === selected.id) || all.find((p) => p.id === selected.id);
+      if (updated) selectTask(updated);
+    } else if (problems.length > 0) {
+      selectTask(problems[0]);
+    }
+  }
+
+  function renderTable() {
+    const tbody = document.querySelector("#crewTable tbody");
+    if (!problems.length) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--cd-muted);padding:26px">No tasks match the current filter.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = problems.map((p) => `
+      <tr class="task-row ${selected?.id === p.id ? "selected-row" : ""}" data-id="${esc(p.id)}" tabindex="0" role="button">
+        <td><strong style="color:var(--cd-ivory)">${esc(p.id)}</strong><br><span class="meta-line">${esc((p.damage_class || p.category).replaceAll("_", " "))} · ${esc(p.severity)}</span></td>
+        <td>${esc(p.road)}<br><span class="meta-line">${esc(p.department)}</span></td>
+        <td>${esc(p.stage_label || p.status)}${p.is_emergency ? `<br><span class="tag-flag tag-emergency">4h EMERG</span>` : ""}</td>
+        <td class="mono">~${esc(p.estimated_asphalt_liters ?? 18)} L mix</td>
+        <td class="mono" style="text-align:right;color:var(--cd-gold)"><strong>${p.priority}</strong></td>
+      </tr>
+    `).join("");
+
+    tbody.querySelectorAll("tr[data-id]").forEach((tr) => {
+      const pick = () => {
+        const found = problems.find((p) => p.id === tr.dataset.id);
+        if (found) selectTask(found);
+      };
+      tr.addEventListener("click", pick);
+      tr.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          pick();
+        }
+      });
+    });
+  }
+
+  function refreshSubmitReady() {
+    const ok = Boolean(selected && selected.status === "ASSIGNED" && crewPos && $("afterPhoto").files[0]);
+    $("submitRepairBtn").disabled = !ok;
+  }
+
+  function selectTask(p) {
+    selected = p;
+    renderTable();
+    $("selTitle").textContent = `${p.id} · ${p.road}`;
+    $("selMeta").textContent = `Status: ${p.status} · Lat ${p.lat.toFixed(5)}, Lon ${p.lon.toFixed(5)} · Material: ~${p.estimated_asphalt_liters ?? 18} L hot-mix`;
+    $("assignBox").style.display = p.status === "OPEN" || p.status === "REOPENED" ? "block" : "none";
+    $("repairFormBox").style.display = p.status === "ASSIGNED" ? "block" : "none";
+    $("checkResults").innerHTML = "";
+    refreshSubmitReady();
+  }
+
+  $("assignSelfBtn").addEventListener("click", async () => {
+    if (!selected) return;
+    const crew = $("crewUser").value.trim() || "crew01";
+    $("tokenStatus").textContent = `Assigning ${selected.id} to ${crew}…`;
+    try {
+      const admTok = await issueToken("admin", "dispatcher_web");
+      const r = await fetch(`/api/v1/problems/${encodeURIComponent(selected.id)}/assign`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${admTok}` },
+        body: JSON.stringify({ crew }),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!$("crewToken").value.trim()) {
+        $("crewToken").value = await issueToken("crew", crew);
+      }
+      $("tokenStatus").textContent = `Assigned ${selected.id} to ${crew}. Submit on-site verification photo below.`;
+      await loadTasks();
+    } catch (e) {
+      $("tokenStatus").textContent = `Dispatch error: ${e.message}`;
+    }
+  });
+
+  $("crewGpsBtn").addEventListener("click", () => {
+    if (!navigator.geolocation) {
+      $("crewGpsOut").textContent = "Geolocation unsupported in this browser.";
+      return;
+    }
+    $("crewGpsOut").textContent = "Acquiring GPS…";
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        crewPos = { lat: p.coords.latitude, lon: p.coords.longitude };
+        $("crewGpsOut").textContent = `Crew GPS locked: ${crewPos.lat.toFixed(5)}, ${crewPos.lon.toFixed(5)}`;
+        refreshSubmitReady();
+      },
+      (e) => {
+        $("crewGpsOut").textContent = `GPS error: ${e.message}`;
+      },
+      { enableHighAccuracy: true, timeout: 12000 }
+    );
+  });
+
+  $("useTaskGpsBtn").addEventListener("click", () => {
+    if (!selected) return;
+    crewPos = { lat: selected.lat, lon: selected.lon };
+    $("crewGpsOut").textContent = `Matched site GPS: ${crewPos.lat.toFixed(5)}, ${crewPos.lon.toFixed(5)} (0 m offset)`;
+    refreshSubmitReady();
+  });
+
+  $("afterPhoto").addEventListener("change", () => {
+    const f = $("afterPhoto").files[0];
+    if (f) {
+      $("crewPreview").src = URL.createObjectURL(f);
+      $("crewPreviewWrap").style.display = "block";
+    } else {
+      $("crewPreviewWrap").style.display = "none";
+    }
+    refreshSubmitReady();
+  });
+
+  $("submitRepairBtn").addEventListener("click", async () => {
+    if (!selected || !crewPos || !$("afterPhoto").files[0]) return;
+    const crew = $("crewUser").value.trim() || "crew01";
+    let tok = $("crewToken").value.trim();
+    if (!tok) {
+      tok = await issueToken("crew", crew);
+      $("crewToken").value = tok;
+    }
+    const fd = new FormData();
+    fd.append("image", $("afterPhoto").files[0]);
+    fd.append("lat", String(crewPos.lat));
+    fd.append("lon", String(crewPos.lon));
+    fd.append("notes", $("repairNotes").value.trim() || "On-site asphalt repair completed");
+
+    $("checkResults").innerHTML = `<div class="meta-line">Running 4-check optical &amp; spatial correspondence audit…</div>`;
+    try {
+      const r = await fetch(`/api/v1/problems/${encodeURIComponent(selected.id)}/repair`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tok}` },
+        body: fd,
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      const c = j.checks || {};
+      const rows = [
+        ["GPS within 40 m", c.location_within_40m],
+        ["Image sharpness & lighting", c.image_quality_ok],
+        ["Defect no longer detected", c.defect_no_longer_detected],
+        ["Scene + gradient correspondence", c.same_scene_as_before],
+      ];
+      $("checkResults").innerHTML = `
+        <div class="meta-line ${j.system_check_pass ? "pass" : "fail"}">
+          ${j.system_check_pass ? "4/4 Checks Passed — Status: REPAIR_CLAIMED" : "Verification check failed — inspect criteria below"}
+          ${j.scene_similarity !== null && j.scene_similarity !== undefined ? ` (similarity ${(j.scene_similarity * 100).toFixed(1)}%, dist ${Math.round(j.distance_m)}m)` : ""}
+        </div>
+        <ul class="check-list">
+          ${rows.map(([label, ok]) => `<li class="check-item"><span>${esc(label)}</span><strong class="${ok ? "pass" : "fail"}">${ok ? "PASS" : "FAIL"}</strong></li>`).join("")}
+        </ul>
+      `;
+      await loadTasks();
+    } catch (e) {
+      $("checkResults").innerHTML = `<div class="meta-line fail">Repair claim failed: ${esc(e.message)}</div>`;
+    }
+  });
+
+  $("statusFilterSelect").addEventListener("change", loadTasks);
+  $("refreshTasksBtn").addEventListener("click", loadTasks);
+  loadTasks().catch((e) => {
+    $("tokenStatus").textContent = `Could not load tasks: ${e.message}`;
+  });
+})();
+</script>
+</body>
+</html>

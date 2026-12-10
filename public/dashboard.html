@@ -4,16 +4,54 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Infinity City OS — Cloud Dynasty</title>
-<meta name="description" content="Open-source civic infrastructure intelligence: live geospatial map, multi-model triage, duplicate grouping, explainable priority, repair tracking, and independent verification.">
+<meta name="description" content="Open-source geospatial civic infrastructure intelligence: citizen photo + GPS, AI check, duplicate grouping, explainable priority, repair tracking, and independent verification.">
+<meta name="theme-color" content="#080F1D">
 <meta property="og:title" content="Infinity City OS — Cloud Dynasty">
-<meta property="og:description" content="Open-source civic infrastructure intelligence: live geospatial map, multi-model triage, duplicate grouping, explainable priority, repair tracking, and independent verification.">
+<meta property="og:description" content="Open-source geospatial civic infrastructure intelligence: citizen photo + GPS, AI check, duplicate grouping, explainable priority, repair tracking, and independent verification.">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="/static/tokens.css">
+<script>
+  // Early Google Maps Demo-Key Quota Defense (Tier 1)
+  window.gm_authFailure = function () {
+    window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+  };
+  (function () {
+    var origErr = console.error;
+    console.error = function () {
+      origErr.apply(console, arguments);
+      var msg = Array.prototype.slice.call(arguments).map(function (a) { return String(a); }).join(" ");
+      if (msg.indexOf("OverQuotaMapError") !== -1 || msg.indexOf("QuotaExceededError") !== -1) {
+        window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+      }
+    };
+  })();
+</script>
 <style>
   .hero { padding-top: 40px; }
+  .hero-top-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .lang-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .lang-bar .btn-ghost {
+    min-height: 30px;
+    padding: 4px 10px;
+    font-size: 12px;
+  }
   .hero-grid {
     display: grid;
     grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.9fr);
@@ -45,7 +83,6 @@
     margin-top: 6px;
   }
 
-  /* Live context bar above geospatial console */
   .context-strip {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -70,7 +107,6 @@
     color: var(--cd-ivory);
   }
 
-  /* Geo-spatial console */
   .map-toolbar {
     display: flex;
     flex-wrap: wrap;
@@ -98,7 +134,7 @@
     border: 1px solid var(--cd-border);
     border-radius: 8px;
     display: none;
-    max-height: 240px;
+    max-height: 260px;
     overflow-y: auto;
   }
   .search-results button {
@@ -165,10 +201,22 @@
     display: flex;
     flex-direction: column;
   }
-  #leafletMap {
+  .map-canvas-wrap {
+    position: relative;
     width: 100%;
     height: 600px;
     background: #0b1220;
+  }
+  #leafletMap, #googleMap {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 600px;
+    background: #0b1220;
+  }
+  #googleMap {
+    display: none;
+    z-index: 500;
   }
   #leafletMap.basemap-dark .leaflet-tile-pane {
     filter: brightness(1.7) contrast(1.2);
@@ -178,7 +226,7 @@
     font-family: var(--cd-body);
   }
   .leaflet-control-attribution {
-    background: rgba(8, 15, 29, 0.8) !important;
+    background: rgba(8, 15, 29, 0.85) !important;
     color: var(--cd-muted) !important;
     font-size: 10px !important;
   }
@@ -223,7 +271,6 @@
     display: inline-block;
   }
 
-  /* Inspector drawer */
   .inspector {
     padding: 20px;
     display: flex;
@@ -272,7 +319,6 @@
     background: linear-gradient(90deg, var(--cd-blue), var(--cd-gold));
   }
 
-  /* Queue controls */
   .section-bar {
     display: flex;
     flex-wrap: wrap;
@@ -311,10 +357,25 @@
     color: #0b1220;
   }
 
+  .lb-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 24px;
+  }
+  .light th {
+    color: #525f77;
+    border-bottom-color: #dcdad2;
+  }
+  .light td {
+    border-bottom-color: #ebe9e1;
+  }
+
   @media (max-width: 1120px) {
     .map-workspace { grid-template-columns: 1fr; }
     .inspector { max-height: none; }
-    #leafletMap { height: 460px; }
+    .map-canvas-wrap, #leafletMap, #googleMap { height: 460px; }
+    .lb-grid { grid-template-columns: 1fr; }
   }
   @media (max-width: 900px) {
     .hero-grid { grid-template-columns: 1fr; }
@@ -326,28 +387,56 @@
 </style>
 </head>
 <body>
+<a class="skip-link" href="#main-content">Skip to main content</a>
+<div id="gmpQuotaBanner" class="gmp-quota-banner" role="alert">
+  <span>
+    Google Maps Platform quota reached. If you are the app owner, visit
+    <a href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors" target="_blank" rel="noopener noreferrer">maps developer site</a>
+    for instructions to update your account.
+  </span>
+</div>
+<div id="offlineBanner" class="offline-banner" role="status" aria-live="polite"></div>
+<div id="srAnnounce" class="sr-only" aria-live="polite"></div>
+
 <header class="hdr">
   <div class="wrap">
     <a class="wordmark" href="/">Infinity City OS</a>
     <nav aria-label="Primary">
-      <a href="#map-sec">Map Explorer</a>
-      <a href="#priorities">Priority Queue</a>
-      <a href="#models">Model Stack</a>
-      <a href="/report">Report Defect</a>
+      <a href="#map-sec" data-i18n="nav_map">Map Explorer</a>
+      <a href="#priorities" data-i18n="nav_queue">Priority Queue</a>
+      <a href="#authority" data-i18n="nav_authority">Authority</a>
+      <a href="#twin" data-i18n="nav_twin">Digital Twin</a>
+      <a href="#models" data-i18n="nav_models">Model Stack</a>
+      <a href="/crew" data-i18n="nav_crew">Crew Portal</a>
+      <a href="/docs" data-i18n="nav_docs">API Docs</a>
+      <a href="/report" data-i18n="nav_report">Report Defect</a>
     </nav>
-    <div class="hdr-action">
-      <button class="btn" id="liveGpsBtn" type="button">Use Live GPS</button>
+    <div class="hdr-controls">
+      <button class="btn-ghost" id="firebaseAuthBtn" type="button" data-i18n="cta_signin">Sign In</button>
+      <button class="btn" id="liveGpsBtn" type="button" data-i18n="cta_gps">Use Live GPS</button>
     </div>
   </div>
 </header>
 
-<main>
+<main id="main-content">
   <div class="wrap hero">
+    <div class="hero-top-meta">
+      <div class="meta-line" id="nodeLabel">Cloud Dynasty · Ahmedabad Pilot Node</div>
+      <div class="lang-bar">
+        <span class="meta-line" id="authStatusLine" style="margin-right:6px"></span>
+        <div role="group" aria-label="Language switcher" style="display:inline-flex;gap:4px">
+          <button class="btn-ghost active" type="button" data-lang-btn="en" aria-pressed="true">EN</button>
+          <button class="btn-ghost" type="button" data-lang-btn="hi" aria-pressed="false">हिन्दी</button>
+          <button class="btn-ghost" type="button" data-lang-btn="gu" aria-pressed="false">ગુજરાતી</button>
+        </div>
+        <button class="btn-ghost" id="installAppBtn" type="button" data-i18n="btn_install" style="display:none">Install App</button>
+      </div>
+    </div>
+
     <div class="hero-grid">
       <div>
-        <div class="meta-line" id="nodeLabel">Cloud Dynasty · Ahmedabad Pilot Node</div>
-        <h1 class="h1" style="margin-top:10px">Every road defect, <em>mapped in real time.</em></h1>
-        <p class="hero-lead">Open-source geospatial civic intelligence: live citizen observations, multi-model visual screening, duplicate clustering, explainable priority scoring, and independently verified municipal repairs.</p>
+        <h1 class="h1"><span data-i18n="hero_title_pre">Every road defect, </span><em data-i18n="hero_title_em">mapped in real time.</em></h1>
+        <p class="hero-lead" data-i18n="hero_lead">Open-source geospatial civic intelligence: live citizen observations, multi-model visual screening, duplicate clustering, explainable priority scoring, and independently verified municipal repairs.</p>
       </div>
       <div class="context-strip" style="margin-top:0">
         <div class="panel context-block">
@@ -360,7 +449,7 @@
         </div>
         <div class="panel context-block">
           <div class="context-head">
-            <span class="context-title">Road Surface & Weather</span>
+            <span class="context-title">Road Surface &amp; Weather</span>
             <span class="meta-line" id="weatherSource">Open-Meteo</span>
           </div>
           <div class="meta-line" id="weatherMetrics">Loading Ahmedabad conditions…</div>
@@ -381,12 +470,14 @@
     <div class="wrap">
       <div class="section-bar">
         <div>
-          <div class="meta-line">01 · Geospatial Command Canvas</div>
-          <h2 class="h2" style="margin-top:4px">Live Ahmedabad Corridor Map</h2>
+          <div class="meta-line" data-i18n="sec_map_meta">01 · Geospatial Command Canvas</div>
+          <h2 class="h2" style="margin-top:4px" data-i18n="sec_map_title">Live Ahmedabad Corridor Map</h2>
         </div>
         <div class="toolbar-groups">
-          <button class="btn-ghost active" id="toggleCorridorsBtn" type="button">Pilot Corridors</button>
-          <button class="btn-ghost" id="fitPilotBtn" type="button">Fit Pilot Bounds</button>
+          <button class="btn-ghost" id="toggleHeatmapBtn" type="button" aria-pressed="false" data-i18n="btn_heatmap">Heatmap</button>
+          <button class="btn-ghost" id="togglePredictBtn" type="button" aria-pressed="false">Predicted Risk</button>
+          <button class="btn-ghost active" id="toggleCorridorsBtn" type="button" aria-pressed="true" data-i18n="btn_corridors">Pilot Corridors</button>
+          <button class="btn-ghost" id="fitPilotBtn" type="button" data-i18n="btn_fit">Fit Bounds</button>
         </div>
       </div>
 
@@ -406,6 +497,7 @@
             <button class="seg-btn" type="button" data-status="VERIFIED_COMPLETE">Verified</button>
           </div>
           <div class="seg-group" id="basemapSwitch" role="group" aria-label="Select map layer">
+            <button class="seg-btn" type="button" data-layer="google" id="gmapLayerBtn" style="display:none">Google Maps</button>
             <button class="seg-btn active" type="button" data-layer="voyager">CARTO Voyager</button>
             <button class="seg-btn" type="button" data-layer="dark">Dark Atlas</button>
             <button class="seg-btn" type="button" data-layer="street">OSM Street</button>
@@ -416,7 +508,11 @@
 
       <div class="map-workspace">
         <div class="panel map-stage">
-          <div id="leafletMap" role="region" aria-label="Interactive geospatial pothole map"></div>
+          <p id="mapHelp" class="sr-only">Interactive geospatial map of Ahmedabad road defects. Focus this region and use arrow keys to pan, plus or minus to zoom, and square brackets [ or ] to step through mapped problems.</p>
+          <div class="map-canvas-wrap">
+            <div id="leafletMap" role="region" aria-label="Interactive geospatial pothole map" aria-describedby="mapHelp" tabindex="0"></div>
+            <div id="googleMap" role="region" aria-label="Google Maps Platform Ahmedabad defect view" tabindex="0"></div>
+          </div>
           <div class="map-legend">
             <div class="legend-items" id="legend"></div>
             <div class="meta-line" id="mapnote"></div>
@@ -438,11 +534,11 @@
     <div class="wrap">
       <div class="section-bar">
         <div>
-          <div class="meta-line">02 · Explainable Municipal Dispatch</div>
-          <h2 class="h2" style="margin-top:4px">Prioritized Repair Queue</h2>
+          <div class="meta-line" data-i18n="sec_queue_meta">02 · Explainable Municipal Dispatch</div>
+          <h2 class="h2" style="margin-top:4px" data-i18n="sec_queue_title">Prioritized Repair Queue</h2>
         </div>
         <div class="queue-controls">
-          <input id="queueFilter" type="search" placeholder="Filter by ID or road…" aria-label="Filter repair queue" style="width:240px">
+          <input id="queueFilter" type="search" placeholder="Filter by ID, road, or department…" aria-label="Filter repair queue" style="width:240px">
           <select id="queueSort" aria-label="Sort repair queue" style="width:210px">
             <option value="priority">Sort: Highest Priority</option>
             <option value="distance">Sort: Nearest to GPS</option>
@@ -453,22 +549,148 @@
 
       <div class="panel" style="overflow-x:auto">
         <table id="ptable">
+          <caption class="sr-only">Prioritized Ahmedabad road defects sorted by risk score, distance, or reporter count</caption>
           <thead>
             <tr>
-              <th>Rank</th>
-              <th>Problem</th>
-              <th>Corridor / Road</th>
-              <th>Status</th>
-              <th>Evidence</th>
-              <th style="text-align:right">Distance</th>
-              <th style="text-align:right">Priority</th>
-              <th>Key Drivers</th>
+              <th scope="col">Rank</th>
+              <th scope="col">Problem &amp; Type</th>
+              <th scope="col">Corridor / Road</th>
+              <th scope="col">Status &amp; SLA</th>
+              <th scope="col">Department</th>
+              <th scope="col">Evidence &amp; Votes</th>
+              <th scope="col" style="text-align:right">Est. Cost</th>
+              <th scope="col" style="text-align:right">Priority</th>
             </tr>
           </thead>
           <tbody></tbody>
         </table>
       </div>
-      <p class="meta-line" style="margin-top:12px">Priority uses an explainable 6-factor weighted model (initial design weights): severity, road importance, safety exposure, recurrence, evidence, and age. Severity is an image-based estimate.</p>
+      <p class="meta-line" style="margin-top:12px">Priority uses an explainable 6-factor weighted model plus emergency override: severity, road importance, safety exposure, recurrence, evidence, and age.</p>
+
+      <div style="margin-top:28px">
+        <div class="meta-line" data-i18n="sec_wards_meta" style="margin-bottom:10px">Ward &amp; Corridor Density Analytics</div>
+        <div class="panel" style="overflow-x:auto">
+          <table id="wardsTable">
+            <caption class="sr-only">Corridor-level summary of open, assigned, claimed, verified repairs, budget estimate, and mean priority</caption>
+            <thead>
+              <tr>
+                <th scope="col">Corridor / Ward Segment</th>
+                <th scope="col" style="text-align:right">Total</th>
+                <th scope="col" style="text-align:right">Open / Reopened</th>
+                <th scope="col" style="text-align:right">Claimed</th>
+                <th scope="col" style="text-align:right">Verified</th>
+                <th scope="col" style="text-align:right">SLA Breaches</th>
+                <th scope="col" style="text-align:right">Est. Budget (INR)</th>
+                <th scope="col" style="text-align:right">Mean Priority</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="authority">
+    <div class="wrap">
+      <div class="section-bar">
+        <div>
+          <div class="meta-line" data-i18n="sec_authority_meta">02B · Municipal SLA, Budget &amp; Department Routing</div>
+          <h2 class="h2" style="margin-top:4px" data-i18n="sec_authority_title">Authority &amp; Budget Command</h2>
+        </div>
+        <div class="meta-line" id="budgetNote">Live ward repair budget &amp; SLA compliance calculator</div>
+      </div>
+
+      <div class="summary-strip-4" id="authorityCards"></div>
+
+      <div class="panel" style="overflow-x:auto">
+        <table id="deptTable">
+          <caption class="sr-only">Municipal departments, pending vs resolved workload, SLA breaches, emergency dispatches, and budget allocations</caption>
+          <thead>
+            <tr>
+              <th scope="col">Assigned Department</th>
+              <th scope="col" style="text-align:right">Pending</th>
+              <th scope="col" style="text-align:right">Resolved</th>
+              <th scope="col" style="text-align:right">Emergencies (4h SLA)</th>
+              <th scope="col" style="text-align:right">SLA Breached</th>
+              <th scope="col" style="text-align:right">Allocated Repair Budget</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div class="panel" style="overflow-x:auto;margin-top:16px">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid var(--cd-border)">
+          <span class="context-title" data-i18n="sec_equity_title">Corridor Equity &amp; Priority Calibration</span>
+          <span class="meta-line" id="equityCalibrationNote">Comparing time-to-repair across arterial, connector &amp; local lanes…</span>
+        </div>
+        <table id="equityTable">
+          <caption class="sr-only">Road-class resolution equity, time-to-repair median hours, and priority calibration</caption>
+          <thead>
+            <tr>
+              <th scope="col">Road Class</th>
+              <th scope="col" style="text-align:right">Total</th>
+              <th scope="col" style="text-align:right">Verified</th>
+              <th scope="col" style="text-align:right">Resolution %</th>
+              <th scope="col" style="text-align:right">Median Fix Time</th>
+              <th scope="col" style="text-align:right">Mean Fix Time</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div id="mySyncedPanel" class="panel" style="padding:18px 20px;margin-top:16px;display:none">
+        <div class="context-head" style="margin-bottom:8px">
+          <span class="context-title">My Cloud-Synced Field Reports (Firebase Firestore)</span>
+          <span class="meta-line" id="mySyncCount">0 records</span>
+        </div>
+        <div id="mySyncedList" class="meta-line">Sign in to inspect your personal report submissions synced to Firestore.</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="twin">
+    <div class="wrap">
+      <div class="section-bar">
+        <div>
+          <div class="meta-line" data-i18n="sec_twin_meta">03B · Predictive Hotspots &amp; Isometric Digital Twin</div>
+          <h2 class="h2" style="margin-top:4px" data-i18n="sec_twin_title">Road Condition Twin &amp; 30-Day Risk</h2>
+        </div>
+        <div class="meta-line" id="predictMoistureNote">Evaluating moisture, traffic &amp; repeat-failure indices…</div>
+      </div>
+
+      <div class="twin-grid">
+        <div class="panel twin-canvas">
+          <div class="context-head" style="margin-bottom:10px">
+            <span class="context-title">Ahmedabad Isometric Road Twin (Pavement Condition Index)</span>
+            <span class="meta-line" id="twinSegmentSelected">Click segment to inspect</span>
+          </div>
+          <svg id="digitalTwinSvg" class="twin-svg" viewBox="0 0 640 330" role="img" aria-label="Isometric digital twin of Ahmedabad pilot road segments color-coded by Pavement Condition Index"></svg>
+          <div class="meta-line" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px">
+            <span><i class="swatch" style="background:#3BA776;margin-right:5px"></i>PCI 75–100 (Good)</span>
+            <span><i class="swatch" style="background:#C8A96B;margin-right:5px"></i>PCI 50–74 (Fair)</span>
+            <span><i class="swatch" style="background:#D97757;margin-right:5px"></i>PCI &lt; 50 (Critical Resurfacing)</span>
+          </div>
+        </div>
+
+        <div class="panel" style="overflow-x:auto">
+          <table id="predTable">
+            <caption class="sr-only">Predictive 30-day hotspot risk forecast per road corridor</caption>
+            <thead>
+              <tr>
+                <th scope="col">Corridor</th>
+                <th scope="col" style="text-align:right">Risk</th>
+                <th scope="col" style="text-align:right">Window</th>
+                <th scope="col" style="text-align:right">Preventive Budget</th>
+                <th scope="col">Primary Drivers</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -476,26 +698,28 @@
     <div class="wrap">
       <div class="section-bar">
         <div>
-          <div class="meta-line">03 · Free-Tier Intelligence & Open API Architecture</div>
-          <h2 class="h2" style="margin-top:4px">Multi-Model Cascade & Geospatial Services</h2>
+          <div class="meta-line" data-i18n="sec_models_meta">03 · Free-Tier Intelligence &amp; Open API Architecture</div>
+          <h2 class="h2" style="margin-top:4px" data-i18n="sec_models_title">Multi-Model Cascade &amp; Geospatial Services</h2>
         </div>
         <div class="toolbar-groups">
           <button class="btn-ghost" id="probeProvidersBtn" type="button">Check Stage-2 Keys</button>
+          <a class="btn-ghost" href="/docs">OpenAPI Explorer</a>
           <a class="btn-ghost" href="/report">Submit Field Observation</a>
         </div>
       </div>
-      <div class="meta-line" id="probeOut" style="margin-bottom:12px"></div>
+      <div class="meta-line" id="probeOut" style="margin-bottom:12px" aria-live="polite"></div>
 
       <div class="panel" style="overflow-x:auto">
         <table id="stackTable">
+          <caption class="sr-only">Multi-model AI cascade and geospatial service configuration</caption>
           <thead>
             <tr>
-              <th>Pipeline Stage</th>
-              <th>Model / Service</th>
-              <th>Provider</th>
-              <th>Tier</th>
-              <th>State</th>
-              <th>Operational Role</th>
+              <th scope="col">Pipeline Stage</th>
+              <th scope="col">Model / Service</th>
+              <th scope="col">Provider</th>
+              <th scope="col">Tier</th>
+              <th scope="col">State</th>
+              <th scope="col">Operational Role</th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -506,22 +730,70 @@
 
   <div class="light" id="light">
     <div class="wrap">
-      <div class="meta-line">04 · Public Accountability & Cryptographic Federation</div>
-      <h2 class="h2" style="margin-top:6px">Independently Verified Repairs</h2>
+      <div class="meta-line" data-i18n="sec_verified_meta">04 · Public Accountability &amp; Cryptographic Federation</div>
+      <h2 class="h2" style="margin-top:6px" data-i18n="sec_verified_title">Independently Verified Repairs</h2>
       <p style="max-width:66ch;color:#33405a;margin:10px 0 0">Every repair listed here cleared automated before/after visual checks and was confirmed by an independent field verifier or multi-citizen quorum.</p>
 
+      <div class="summary-strip-4" id="transparencyStrip" style="margin-top:20px"></div>
+
       <div class="verified-grid" id="verified"></div>
+
+      <div style="margin-top:34px">
+        <h3 class="h2" style="font-size:28px" data-i18n="sec_leaderboard_title">Public Transparency &amp; Citizen Leaderboard</h3>
+        <div class="lb-grid">
+          <div class="panel" style="overflow-x:auto">
+            <table id="wardLbTable">
+              <caption class="sr-only">Public ward resolution rate leaderboard</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Ward / Corridor</th>
+                  <th scope="col" style="text-align:right">Resolved</th>
+                  <th scope="col" style="text-align:right">Pending</th>
+                  <th scope="col" style="text-align:right">Resolution Rate</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="panel" style="overflow-x:auto">
+            <table id="citizenLbTable">
+              <caption class="sr-only">Verified civic contributors points and badge leaderboard</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Contributor</th>
+                  <th scope="col">Badge</th>
+                  <th scope="col" style="text-align:right">Verified</th>
+                  <th scope="col" style="text-align:right">Civic Points</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
 
       <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;margin-top:28px;padding-top:20px;border-top:1px solid #dcdad2">
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:14px">
           <button class="btn" id="verifyFedBtn" type="button">Verify Ed25519 Bundle</button>
-          <span class="meta-line" id="fedStatus">Node signature verification ready</span>
+          <span class="meta-line" id="fedStatus" aria-live="polite">Node signature verification ready</span>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:18px;font-size:13px;font-weight:500;color:#22304a">
+        <div style="display:flex;flex-wrap:wrap;gap:16px;font-size:13px;font-weight:500;color:#22304a">
           <a href="/api/v1/open-data/problems.geojson" target="_blank" rel="noopener">Export GeoJSON</a>
+          <a href="/api/v1/open-data/problems.csv" target="_blank" rel="noopener">Export CSV</a>
           <a href="/api/v1/open311/requests" target="_blank" rel="noopener">Open311 v2 Feed</a>
+          <a href="/api/v1/open311/services" target="_blank" rel="noopener">Open311 Services</a>
           <a href="/api/v1/audit/verify" target="_blank" rel="noopener">Audit Chain JSON</a>
+          <a href="/api/v1/metrics" target="_blank" rel="noopener">Prometheus Metrics</a>
+          <a href="/docs">OpenAPI Docs</a>
         </div>
+      </div>
+
+      <div class="panel" style="padding:16px 20px;margin-top:16px">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+          <strong style="font-size:14px;color:#0b1220">Federated Municipal Node Peers</strong>
+          <span class="meta-line">Ed25519 zero-central-registry discovery</span>
+        </div>
+        <div id="federationPeersList" class="meta-line">Loading peer directory…</div>
       </div>
     </div>
   </div>
@@ -535,6 +807,9 @@
 </footer>
 
 <script src="/vendor/leaflet/leaflet.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/pwa-client.js"></script>
+<script type="module" src="/static/firebase-client.js"></script>
 <script>
 (function () {
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -545,32 +820,125 @@
     REPAIR_CLAIMED: "#AAB7C8",
     VERIFIED_COMPLETE: "#8F7BD1",
   };
-  const LABELS = {
-    OPEN: "Open",
-    REOPENED: "Reopened",
-    ASSIGNED: "Assigned",
-    REPAIR_CLAIMED: "Repair claimed",
-    VERIFIED_COMPLETE: "Verified complete",
-  };
+  const statusLabel = (st) => window.ICOSI18n.t("status_" + st) || st;
+  const fmtInr = (n) => "₹" + Number(n || 0).toLocaleString("en-IN");
   const snap = window.ICOS_SNAPSHOT;
+
+  let clientVoterId = localStorage.getItem("icos_voter_id");
+  if (!clientVoterId) {
+    clientVoterId = "cit_" + Math.random().toString(36).slice(2, 12);
+    localStorage.setItem("icos_voter_id", clientVoterId);
+  }
 
   let state = {
     data: null,
+    mapConfig: null,
     statusFilter: "ALL",
     queueQuery: "",
     queueSort: "priority",
-    selectedId: null,
+    selectedId: new URLSearchParams(window.location.search).get("problem") || null,
     basemap: "voyager",
     showCorridors: true,
+    showHeatmap: false,
+    showPredictions: false,
     userLoc: { lat: 23.039, lon: 72.56, accuracy: null, isLive: false, street: "Ahmedabad Pilot Center" },
     watchId: null,
     map: null,
+    gmap: null,
+    gmapBootstrapped: false,
+    gmapOverlays: [],
+    gmapMarkers: [],
     tileLayer: null,
     corridorLayer: null,
+    heatLayer: null,
+    predictLayer: null,
     markerLayer: null,
     userLayer: null,
     geocodeMemo: new Map(),
+    placesSessionToken: null,
+    placesQuotaHalted: false,
+    firebaseUser: null,
   };
+
+  function showQuotaBanner() {
+    const b = document.getElementById("gmpQuotaBanner");
+    if (b) b.classList.add("show");
+    state.placesQuotaHalted = true;
+    if (state.basemap === "google" && state.map) {
+      setBasemap("voyager");
+    }
+  }
+  window.addEventListener("gmp-quota-exceeded", showQuotaBanner);
+
+  window.ICOSI18n.applyI18n();
+  window.ICOSPwa.initPwaUi("installAppBtn", "offlineBanner");
+  document.querySelectorAll("[data-lang-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      window.ICOSI18n.setLang(btn.getAttribute("data-lang-btn"));
+      renderMarkers();
+      renderQueue();
+      if (state.selectedId) selectProblem(state.selectedId, false);
+    });
+  });
+
+  function wireFirebaseAuth() {
+    const btn = document.getElementById("firebaseAuthBtn");
+    const statusLine = document.getElementById("authStatusLine");
+    if (!window.ICOSFirebase) {
+      setTimeout(wireFirebaseAuth, 120);
+      return;
+    }
+    window.ICOSFirebase.onAuthChange(async (user, ready) => {
+      state.firebaseUser = user;
+      if (!ready) {
+        btn.style.display = "none";
+        return;
+      }
+      if (user) {
+        const label = user.displayName || user.email || "Citizen";
+        btn.textContent = "Sign Out";
+        if (statusLine) statusLine.textContent = `Signed in: ${label}`;
+        const panel = document.getElementById("mySyncedPanel");
+        if (panel) panel.style.display = "block";
+        try {
+          const mine = await window.ICOSFirebase.fetchMyFirestoreReports();
+          document.getElementById("mySyncCount").textContent = `${mine.length} synced`;
+          document.getElementById("mySyncedList").innerHTML = mine.length
+            ? mine.map((r) => `<div>• <strong>${esc(r.reportId)}</strong> · ${esc(r.category)} (${esc(r.severity)}) → ${esc(r.department)}${r.problemId ? " [" + esc(r.problemId) + "]" : ""}</div>`).join("")
+            : "No personal citizen observations synced under this account yet.";
+        } catch {}
+        try {
+          const lb = await window.ICOSFirebase.fetchFirestoreLeaderboard();
+          if (lb.length && state.data?.leaderboard) {
+            renderCitizenLeaderboard(state.data.leaderboard, lb);
+          }
+        } catch {}
+      } else {
+        btn.textContent = window.ICOSI18n.t("cta_signin") || "Sign In";
+        if (statusLine) statusLine.textContent = "";
+        const panel = document.getElementById("mySyncedPanel");
+        if (panel) panel.style.display = "none";
+      }
+    });
+
+    btn.addEventListener("click", async () => {
+      try {
+        if (state.firebaseUser) {
+          await window.ICOSFirebase.signOutUser();
+        } else {
+          await window.ICOSFirebase.signInGoogle();
+        }
+      } catch (err) {
+        if (statusLine) statusLine.textContent = `Auth note: ${err.message || err}`;
+      }
+    });
+  }
+  wireFirebaseAuth();
+
+  function announce(msg) {
+    const el = document.getElementById("srAnnounce");
+    if (el) el.textContent = msg;
+  }
 
   function haversineM(lat1, lon1, lat2, lon2) {
     const R = 6371000;
@@ -614,14 +982,159 @@
 
   async function loadAll() {
     if (snap) return snap;
-    const [layers, problems, stats, weather, stack] = await Promise.all([
+    const [layers, problems, stats, weather, stack, analytics, mapConfig, transparency, predictions, twin, leaderboard, equity, peers] = await Promise.all([
       fetch("/api/v1/city/layers").then((r) => r.json()),
       fetch("/api/v1/problems").then((r) => r.json()),
       fetch("/api/v1/stats").then((r) => r.json()),
       fetch("/api/v1/city/weather").then((r) => r.json()).catch(() => null),
       fetch("/api/v1/intelligence/stack").then((r) => r.json()).catch(() => null),
+      fetch("/api/v1/analytics/wards").then((r) => r.json()).catch(() => null),
+      fetch("/api/v1/map/config").then((r) => r.json()).catch(() => null),
+      fetch("/api/v1/analytics/transparency").then((r) => r.json()).catch(() => null),
+      fetch("/api/v1/analytics/predictions").then((r) => r.json()).catch(() => null),
+      fetch("/api/v1/digital-twin/segments").then((r) => r.json()).catch(() => []),
+      fetch("/api/v1/leaderboard").then((r) => r.json()).catch(() => []),
+      fetch("/api/v1/analytics/equity").then((r) => r.json()).catch(() => null),
+      fetch("/api/v1/federation/peers").then((r) => r.json()).catch(() => []),
     ]);
-    return { layers, problems, stats, weather, stack, details: {}, live: true };
+    return { layers, problems, stats, weather, stack, analytics, mapConfig, transparency, predictions, twin, leaderboard, equity, peers, details: {}, live: true };
+  }
+
+  function bootstrapGoogleMaps(cfg) {
+    if (state.gmapBootstrapped || !cfg?.google_maps_api_key) return;
+    state.gmapBootstrapped = true;
+    ((g) => {
+      var h, a, k, p = "The Google Maps JavaScript API", c = "google", l = "importLibrary", q = "__ib__", m = document, b = window;
+      b = b[c] || (b[c] = {});
+      var d = b.maps || (b.maps = {}), r = new Set(), e = new URLSearchParams(),
+        u = () => h || (h = new Promise(async (f, n) => {
+          await (a = m.createElement("script"));
+          e.set("libraries", [...r] + "");
+          for (k in g) e.set(k.replace(/[A-Z]/g, (t) => "_" + t[0].toLowerCase()), g[k]);
+          e.set("callback", c + ".maps." + q);
+          a.src = "https://maps." + c + "apis.com/maps/api/js?" + e;
+          d[q] = f;
+          a.onerror = () => (h = n(Error(p + " could not load.")));
+          a.nonce = m.querySelector("script[nonce]")?.nonce || "";
+          m.head.append(a);
+        }));
+      if (!d[l]) {
+        d[l] = (f, ...n) => r.add(f) && u().then(() => d[l](f, ...n));
+      }
+    })({
+      key: cfg.google_maps_api_key,
+      v: "weekly",
+      language: cfg.language || "en",
+      region: cfg.region || "IN",
+    });
+  }
+
+  async function ensureGoogleMap() {
+    if (state.gmap) return state.gmap;
+    if (!state.mapConfig?.google_maps_api_key) return null;
+    bootstrapGoogleMaps(state.mapConfig);
+    try {
+      const { Map } = await window.google.maps.importLibrary("maps");
+      const gmap = new Map(document.getElementById("googleMap"), {
+        center: { lat: 23.039, lng: 72.56 },
+        zoom: 14,
+        mapId: state.mapConfig.map_id || "DEMO_MAP_ID",
+        internalUsageAttributionIds: ["gmp_mcp_codeassist_v1_aistudio"],
+        mapTypeControl: false,
+        streetViewControl: true,
+        fullscreenControl: false,
+      });
+      state.gmap = gmap;
+      return gmap;
+    } catch (err) {
+      const msg = String(err?.message || err);
+      if (msg.includes("OverQuotaMapError") || msg.includes("QuotaExceededError")) {
+        showQuotaBanner();
+      }
+      return null;
+    }
+  }
+
+  async function renderGoogleOverlays() {
+    if (!state.gmap || state.basemap !== "google") return;
+    state.gmapMarkers.forEach((m) => { m.map = null; });
+    state.gmapMarkers = [];
+    state.gmapOverlays.forEach((o) => { o.setMap(null); });
+    state.gmapOverlays = [];
+
+    try {
+      const { Circle, Polyline } = await window.google.maps.importLibrary("maps");
+      const { AdvancedMarkerElement } = await window.google.maps.importLibrary("marker");
+
+      if (state.showCorridors && state.data?.layers?.roads) {
+        state.data.layers.roads.forEach((r) => {
+          const line = new Polyline({
+            path: r.line.map(([lat, lng]) => ({ lat, lng })),
+            strokeColor: "#5c769d",
+            strokeOpacity: 0.72,
+            strokeWeight: r.class === "arterial" ? 5 : 3,
+            map: state.gmap,
+          });
+          state.gmapOverlays.push(line);
+        });
+      }
+
+      if (state.showHeatmap && state.data?.analytics?.heatmap_points) {
+        state.data.analytics.heatmap_points.forEach(([lat, lng, weight]) => {
+          const c = new Circle({
+            center: { lat, lng },
+            radius: 75 + weight * 115,
+            strokeWeight: 0,
+            fillColor: weight >= 0.65 ? "#D97757" : "#C8A96B",
+            fillOpacity: 0.25 + weight * 0.2,
+            map: state.gmap,
+          });
+          state.gmapOverlays.push(c);
+        });
+      }
+
+      if (state.showPredictions && state.data?.predictions?.predicted_zones) {
+        state.data.predictions.predicted_zones.forEach((z) => {
+          const c = new Circle({
+            center: { lat: z.lat, lng: z.lon },
+            radius: 140 + z.risk_score * 1.4,
+            strokeColor: "#8F7BD1",
+            strokeOpacity: 0.7,
+            strokeWeight: 1.5,
+            fillColor: "#8F7BD1",
+            fillOpacity: 0.14,
+            map: state.gmap,
+          });
+          state.gmapOverlays.push(c);
+        });
+      }
+
+      filteredProblems().forEach((p) => {
+        const pin = document.createElement("div");
+        const color = p.is_emergency ? "#D97757" : (COLORS[p.status] || "#C8A96B");
+        const sel = p.id === state.selectedId;
+        const size = sel ? 20 : 14;
+        pin.style.width = `${size}px`;
+        pin.style.height = `${size}px`;
+        pin.style.borderRadius = "50%";
+        pin.style.border = sel ? "3px solid #F4F3EF" : `2px solid ${color}`;
+        pin.style.background = p.trust === "CONFIRMED" ? color : "#050914";
+        pin.style.boxShadow = "0 2px 6px rgba(0,0,0,0.45)";
+        pin.style.cursor = "pointer";
+        pin.title = `${p.id} · ${p.road} (Priority ${p.priority})`;
+
+        const marker = new AdvancedMarkerElement({
+          map: state.gmap,
+          position: { lat: p.lat, lng: p.lon },
+          title: `${p.id} · ${p.road}`,
+        });
+        marker.append(pin);
+        marker.addListener("click", () => selectProblem(p.id, false));
+        state.gmapMarkers.push(marker);
+      });
+    } catch {
+      // Safe fallback remains active via Leaflet
+    }
   }
 
   function initMap(layers) {
@@ -635,24 +1148,60 @@
     L.control.scale({ metric: true, imperial: false }).addTo(map);
     state.map = map;
     state.corridorLayer = L.layerGroup().addTo(map);
+    state.heatLayer = L.layerGroup().addTo(map);
+    state.predictLayer = L.layerGroup().addTo(map);
     state.markerLayer = L.layerGroup().addTo(map);
     state.userLayer = L.layerGroup().addTo(map);
+
+    const mapEl = document.getElementById("leafletMap");
+    mapEl.addEventListener("keydown", (e) => {
+      if (e.key === "[" || e.key === "]") {
+        e.preventDefault();
+        const rows = filteredProblems();
+        if (rows.length === 0) return;
+        const idx = rows.findIndex((r) => r.id === state.selectedId);
+        const nextIdx = e.key === "]" ? (idx + 1) % rows.length : (idx <= 0 ? rows.length - 1 : idx - 1);
+        selectProblem(rows[nextIdx].id, true);
+        announce(`Selected ${rows[nextIdx].id} on ${rows[nextIdx].road}, priority ${rows[nextIdx].priority}`);
+      }
+    });
 
     setBasemap("voyager");
     drawCorridors(layers);
     setTimeout(() => map.invalidateSize(), 120);
   }
 
-  function setBasemap(kind) {
+  async function setBasemap(kind) {
     state.basemap = kind;
+    const gEl = document.getElementById("googleMap");
+    const lEl = document.getElementById("leafletMap");
+
+    document.querySelectorAll("#basemapSwitch .seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.layer === kind);
+    });
+
+    if (kind === "google") {
+      if (gEl) gEl.style.display = "block";
+      const gmap = await ensureGoogleMap();
+      if (gmap) {
+        await renderGoogleOverlays();
+        return;
+      }
+      // Graceful fallback if Maps JS unavailable
+      state.basemap = "voyager";
+      document.querySelectorAll("#basemapSwitch .seg-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.layer === "voyager");
+      });
+    }
+
+    if (gEl) gEl.style.display = "none";
     if (!state.map) return;
     if (state.tileLayer) {
       state.map.removeLayer(state.tileLayer);
     }
-    const mapEl = document.getElementById("leafletMap");
-    if (mapEl) mapEl.classList.toggle("basemap-dark", kind === "dark");
+    if (lEl) lEl.classList.toggle("basemap-dark", state.basemap === "dark");
 
-    const cfg = TILES[kind] || TILES.voyager;
+    const cfg = TILES[state.basemap] || TILES.voyager;
     let loadedTiles = 0;
     let errorTiles = 0;
     state.tileLayer = L.tileLayer(cfg.url, {
@@ -669,52 +1218,98 @@
     });
     state.tileLayer.on("tileerror", () => {
       errorTiles++;
-      if (errorTiles >= 3 && kind !== "street") {
+      if (errorTiles >= 3 && state.basemap !== "street") {
         const note = document.getElementById("mapnote");
         if (note) note.textContent = "Tile layer delayed; switching fallback street map…";
         setBasemap("street");
       }
     });
     state.tileLayer.addTo(state.map);
+  }
 
-    document.querySelectorAll("#basemapSwitch .seg-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.layer === kind);
-    });
+  function drawHeatmap() {
+    if (state.heatLayer) {
+      state.heatLayer.clearLayers();
+      if (state.showHeatmap && state.data?.analytics?.heatmap_points) {
+        state.data.analytics.heatmap_points.forEach(([lat, lon, weight]) => {
+          const color = weight >= 0.65 ? "#D97757" : "#C8A96B";
+          L.circle([lat, lon], {
+            radius: 90 + weight * 150,
+            color: color,
+            weight: 0,
+            fillColor: color,
+            fillOpacity: 0.14 + weight * 0.16,
+            interactive: false,
+          }).addTo(state.heatLayer);
+          L.circle([lat, lon], {
+            radius: 40 + weight * 65,
+            color: color,
+            weight: 0,
+            fillColor: color,
+            fillOpacity: 0.24 + weight * 0.18,
+            interactive: false,
+          }).addTo(state.heatLayer);
+        });
+      }
+    }
+    if (state.basemap === "google") renderGoogleOverlays();
+  }
+
+  function drawPredictions() {
+    if (state.predictLayer) {
+      state.predictLayer.clearLayers();
+      if (state.showPredictions && state.data?.predictions?.predicted_zones) {
+        state.data.predictions.predicted_zones.forEach((z) => {
+          const c = L.circle([z.lat, z.lon], {
+            radius: 140 + z.risk_score * 1.4,
+            color: "#8F7BD1",
+            weight: 1.5,
+            dashArray: "4 4",
+            fillColor: "#8F7BD1",
+            fillOpacity: 0.15,
+          });
+          c.bindTooltip(`Predicted Risk: ${z.corridor} (${z.risk_score}/100 in ${z.predicted_window_days}d)`);
+          c.addTo(state.predictLayer);
+        });
+      }
+    }
+    if (state.basemap === "google") renderGoogleOverlays();
   }
 
   function drawCorridors(layers) {
     if (!state.corridorLayer) return;
     state.corridorLayer.clearLayers();
-    if (!state.showCorridors) return;
+    if (state.showCorridors) {
+      const [minLat, minLon, maxLat, maxLon] = layers.bbox;
+      L.rectangle([[minLat, minLon], [maxLat, maxLon]], {
+        color: "#C8A96B",
+        weight: 1,
+        opacity: 0.35,
+        dashArray: "6 6",
+        fillOpacity: 0.02,
+        interactive: false,
+      }).addTo(state.corridorLayer);
 
-    const [minLat, minLon, maxLat, maxLon] = layers.bbox;
-    L.rectangle([[minLat, minLon], [maxLat, maxLon]], {
-      color: "#C8A96B",
-      weight: 1,
-      opacity: 0.35,
-      dashArray: "6 6",
-      fillOpacity: 0.02,
-      interactive: false,
-    }).addTo(state.corridorLayer);
+      const wMap = { arterial: 5, collector: 3.5, local: 2, lane: 1.5 };
+      (layers.roads || []).forEach((r) => {
+        L.polyline(r.line, {
+          color: "#5c769d",
+          weight: wMap[r.class] || 2.5,
+          opacity: 0.65,
+        }).bindTooltip(`${r.name} (${r.class})`, { sticky: true }).addTo(state.corridorLayer);
+      });
 
-    const wMap = { arterial: 5, collector: 3.5, local: 2, lane: 1.5 };
-    (layers.roads || []).forEach((r) => {
-      L.polyline(r.line, {
-        color: "#5c769d",
-        weight: wMap[r.class] || 2.5,
-        opacity: 0.65,
-      }).bindTooltip(`${r.name} (${r.class})`, { sticky: true }).addTo(state.corridorLayer);
-    });
-
-    (layers.pois || []).forEach((poi) => {
-      L.circleMarker([poi.lat, poi.lon], {
-        radius: 5,
-        color: "#D9E0E8",
-        weight: 1.5,
-        fillColor: "#080F1D",
-        fillOpacity: 0.9,
-      }).bindTooltip(`${poi.name} · ${poi.kind}`, { direction: "top" }).addTo(state.corridorLayer);
-    });
+      (layers.pois || []).forEach((poi) => {
+        L.circleMarker([poi.lat, poi.lon], {
+          radius: 5,
+          color: "#D9E0E8",
+          weight: 1.5,
+          fillColor: "#080F1D",
+          fillOpacity: 0.9,
+        }).bindTooltip(`${poi.name} · ${poi.kind}`, { direction: "top" }).addTo(state.corridorLayer);
+      });
+    }
+    if (state.basemap === "google") renderGoogleOverlays();
   }
 
   function filteredProblems() {
@@ -723,7 +1318,12 @@
       if (state.statusFilter !== "ALL" && p.status !== state.statusFilter) return false;
       if (state.queueQuery) {
         const q = state.queueQuery.toLowerCase();
-        if (!p.id.toLowerCase().includes(q) && !String(p.road || "").toLowerCase().includes(q) && !String(p.severity || "").toLowerCase().includes(q)) {
+        if (
+          !p.id.toLowerCase().includes(q) &&
+          !String(p.road || "").toLowerCase().includes(q) &&
+          !String(p.severity || "").toLowerCase().includes(q) &&
+          !String(p.department || "").toLowerCase().includes(q)
+        ) {
           return false;
         }
       }
@@ -737,17 +1337,17 @@
     const rows = filteredProblems();
 
     rows.forEach((p) => {
-      const color = COLORS[p.status] || "#FFFFFF";
+      const color = p.is_emergency ? "#D97757" : (COLORS[p.status] || "#FFFFFF");
       const isSelected = p.id === state.selectedId;
       const confirmed = p.trust === "CONFIRMED";
 
-      if (p.status !== "VERIFIED_COMPLETE" && p.priority >= 55) {
+      if (p.status !== "VERIFIED_COMPLETE" && (p.priority >= 55 || p.is_emergency)) {
         L.circleMarker([p.lat, p.lon], {
           radius: 16 + p.priority * 0.14,
           color: color,
           weight: 0,
           fillColor: color,
-          fillOpacity: 0.14,
+          fillOpacity: p.is_emergency ? 0.24 : 0.14,
           interactive: false,
         }).addTo(state.markerLayer);
       }
@@ -762,12 +1362,13 @@
       });
 
       m.bindTooltip(
-        `<div style="font-family:'IBM Plex Mono',monospace;font-size:11px"><b>${esc(p.id)}</b> · ${esc(LABELS[p.status] || p.status)}<br>Priority ${p.priority} · ${esc(p.severity)} · ${esc(p.road)}</div>`,
+        `<div style="font-family:'IBM Plex Mono',monospace;font-size:11px"><b>${esc(p.id)}</b> · ${esc(statusLabel(p.status))}${p.is_emergency ? " · EMERGENCY" : ""}<br>Priority ${p.priority} · ${esc(p.department || "Road Engineering")}<br>${esc(p.road)}</div>`,
         { direction: "top" }
       );
       m.on("click", () => selectProblem(p.id, false));
       m.addTo(state.markerLayer);
     });
+    if (state.basemap === "google") renderGoogleOverlays();
   }
 
   function renderUserMarker() {
@@ -823,6 +1424,9 @@
     if (!state.data?.live) return null;
     try {
       const g = await fetch(`/api/v1/city/geocode?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`).then((r) => r.json());
+      if (g && g.quota_exceeded) {
+        window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+      }
       state.geocodeMemo.set(key, g);
       return g;
     } catch {
@@ -832,6 +1436,11 @@
 
   async function selectProblem(id, fly = true) {
     state.selectedId = id;
+    if (history.replaceState) {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.set("problem", id);
+      history.replaceState(null, "", nextUrl.toString());
+    }
     renderMarkers();
     renderQueue();
     const p = (state.data?.problems || []).find((x) => x.id === id);
@@ -839,6 +1448,10 @@
 
     if (fly && state.map) {
       state.map.flyTo([p.lat, p.lon], Math.max(state.map.getZoom(), 16), { duration: 0.55 });
+    }
+    if (fly && state.gmap) {
+      state.gmap.panTo({ lat: p.lat, lng: p.lon });
+      state.gmap.setZoom(Math.max(state.gmap.getZoom() || 14, 16));
     }
 
     let det = (state.data?.details || {})[id];
@@ -860,37 +1473,111 @@
       </div>`
     ).join("");
 
+    const showBeforeAfter = (p.status === "REPAIR_CLAIMED" || p.status === "VERIFIED_COMPLETE") && p.has_before_image && p.has_after_image;
+    const isWatched = Boolean(window.ICOSAlerts.getWatched()[p.id]);
+
     document.getElementById("detail").innerHTML = `
       <div>
-        <div class="meta-line">${esc(p.id)} · ${esc(p.category)} · ${esc(LABELS[p.status] || p.status)}</div>
+        <div class="meta-line">${esc(p.id)} · ${esc((p.category || "pothole").replaceAll("_", " "))} · ${esc(p.stage_label || statusLabel(p.status))}</div>
         <h3>Priority ${p.priority} <span style="font-size:18px;color:var(--cd-muted)">/ 100 (${esc(det ? det.band : "scored")})</span></h3>
         <div class="meta-line" id="inspStreet">${esc(p.road)}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+          ${p.is_emergency ? `<span class="tag-flag tag-emergency">EMERGENCY · 4H SLA</span>` : ""}
+          ${p.sla_breached ? `<span class="tag-flag tag-sla-breach">SLA BREACHED (${p.sla_hours}h)</span>` : `<span class="tag-flag">SLA ${p.sla_hours || 48}h</span>`}
+          <span class="tag-flag">${fmtInr(p.estimated_cost_inr || 16000)} est.</span>
+        </div>
         <dl class="kv-list">
-          <dt>Coordinates</dt><dd class="mono">${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</dd>
-          <dt>From Location</dt><dd class="mono">${fmtDist(dist)} ${dir}</dd>
+          <dt>Department</dt><dd>${esc(p.department || "Road Engineering")}</dd>
+          <dt>Defect &amp; Mix</dt><dd>${esc((p.damage_class || p.category || "pothole").replaceAll("_", " "))} · <span class="mono">~${esc(p.estimated_asphalt_liters ?? 18)} L mix</span></dd>
+          <dt>Coordinates</dt><dd class="mono">${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} (${fmtDist(dist)} ${dir})</dd>
           <dt>Severity</dt><dd>${esc(p.severity)} (image estimate)</dd>
           <dt>Trust Basis</dt><dd>${p.trust === "CONFIRMED" ? "Confirmed — " + esc((p.trust_basis || "").replaceAll("_", " ")) : "Unverified — AI observation"}</dd>
-          <dt>Reporters</dt><dd class="mono">${p.n_reporters}</dd>
-          <dt>Reopened</dt><dd class="mono">${p.reopened_count}&times;</dd>
-          <dt>Nearest POI</dt><dd class="mono">${det && det.poi_distance_m !== undefined ? Math.round(det.poi_distance_m) + " m" : "—"}</dd>
+          <dt>Reporters / Votes</dt><dd class="mono">${p.n_reporters} reporters · ${p.upvotes ?? p.n_reporters} upvotes</dd>
+          <dt>Suggested Action</dt><dd style="color:var(--cd-ivory)">${esc(p.suggested_action || "Assign asphalt patch crew")}</dd>
         </dl>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px">
+          <button class="btn-ghost" type="button" id="actUpvote" style="font-size:12px;padding:6px 10px;min-height:32px">${esc(window.ICOSI18n.t("btn_upvote"))} (${p.upvotes ?? p.n_reporters})</button>
+          <button class="btn-ghost" type="button" id="actCopyLink" style="font-size:12px;padding:6px 10px;min-height:32px">${esc(window.ICOSI18n.t("btn_copy_track"))}</button>
+          <button class="btn-ghost ${isWatched ? "active" : ""}" type="button" id="actWatch" style="font-size:12px;padding:6px 10px;min-height:32px">${isWatched ? "Alerts Active" : esc(window.ICOSI18n.t("btn_watch"))}</button>
+        </div>
+        ${showBeforeAfter ? `
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--cd-border)">
+          <div class="meta-line">Before / After Repair Verification</div>
+          <div class="ba-compare" id="baBox">
+            <img src="/api/v1/problems/${encodeURIComponent(p.id)}/public-image/after" alt="After municipal repair">
+            <img id="baBefore" src="/api/v1/problems/${encodeURIComponent(p.id)}/public-image/before" alt="Before repair defect photo" style="clip-path:inset(0 50% 0 0)">
+            <div class="ba-divider" id="baDiv" style="left:50%"></div>
+          </div>
+          <label class="sr-only" for="baRange">Slide to compare before and after repair photo</label>
+          <input class="ba-slider" id="baRange" type="range" min="0" max="100" value="50">
+        </div>` : ""}
         <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--cd-border)">
           <div class="meta-line" style="margin-bottom:6px">Priority Factor Weights</div>
           ${bars}
         </div>
         ${state.data?.live ? `
         <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--cd-border)">
-          <div class="meta-line" style="margin-bottom:8px">Pilot Lifecycle Actions</div>
+          <div class="meta-line" style="margin-bottom:8px">Authority Lifecycle Controls</div>
           <div style="display:flex;flex-wrap:wrap;gap:8px">
             ${p.trust !== "CONFIRMED" ? `<button class="btn-ghost" type="button" id="actFieldConfirm" style="font-size:12px;padding:6px 10px;min-height:32px">Field Confirm</button>` : ""}
             ${(p.status === "OPEN" || p.status === "REOPENED") ? `<button class="btn-ghost" type="button" id="actAssign" style="font-size:12px;padding:6px 10px;min-height:32px">Assign Crew</button>` : ""}
+            ${(p.status !== "VERIFIED_COMPLETE" && !p.is_emergency) ? `<button class="btn-ghost" type="button" id="actEscalate" style="font-size:12px;padding:6px 10px;min-height:32px;border-color:#d97757;color:#f6b6a2">Escalate Emergency</button>` : ""}
             ${p.status === "REPAIR_CLAIMED" ? `<button class="btn-ghost" type="button" id="actVerifyFixed" style="font-size:12px;padding:6px 10px;min-height:32px">Verify Fixed</button>` : ""}
             ${p.status === "REPAIR_CLAIMED" ? `<button class="btn-ghost" type="button" id="actVerifyReopen" style="font-size:12px;padding:6px 10px;min-height:32px">Reopen</button>` : ""}
           </div>
-          <div class="meta-line" id="actStatus" style="margin-top:8px"></div>
+          <div class="meta-line" id="actStatus" aria-live="polite" style="margin-top:8px"></div>
         </div>` : ""}
       </div>
     `;
+
+    const baRange = document.getElementById("baRange");
+    if (baRange) {
+      baRange.addEventListener("input", () => {
+        const pct = Number(baRange.value);
+        const bef = document.getElementById("baBefore");
+        const div = document.getElementById("baDiv");
+        if (bef) bef.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+        if (div) div.style.left = `${pct}%`;
+      });
+    }
+
+    document.getElementById("actUpvote").addEventListener("click", async () => {
+      const out = document.getElementById("actStatus");
+      try {
+        const res = await fetch(`/api/v1/problems/${encodeURIComponent(id)}/upvote`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ client_id: clientVoterId }),
+        });
+        const j = await res.json();
+        if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+        const idx = state.data.problems.findIndex((x) => x.id === j.problem.id);
+        if (idx >= 0) state.data.problems[idx] = j.problem;
+        await refreshAnalytics();
+        await selectProblem(id, false);
+        if (out) out.textContent = j.already_upvoted ? "You already corroborated this defect." : "Corroboration recorded in ledger.";
+      } catch (err) {
+        if (out) out.textContent = "Vote error: " + err.message;
+      }
+    });
+
+    document.getElementById("actCopyLink").addEventListener("click", async () => {
+      const url = `${window.location.origin}/track/${encodeURIComponent(id)}`;
+      const out = document.getElementById("actStatus");
+      try {
+        await navigator.clipboard.writeText(url);
+        if (out) out.textContent = "Tracking URL copied: " + url;
+      } catch {
+        if (out) out.textContent = "Tracking URL: " + url;
+      }
+    });
+
+    document.getElementById("actWatch").addEventListener("click", async () => {
+      await window.ICOSAlerts.watchProblem(p);
+      await selectProblem(id, false);
+      const out = document.getElementById("actStatus");
+      if (out) out.textContent = `Status alerts armed for ${p.id}.`;
+    });
 
     if (state.data?.live) {
       const devAction = async (role, url, body) => {
@@ -913,9 +1600,11 @@
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
           const idx = state.data.problems.findIndex((x) => x.id === data.id);
           if (idx >= 0) state.data.problems[idx] = data;
+          window.ICOSAlerts.checkWatchedUpdates(state.data.problems);
           const freshStats = await fetch("/api/v1/stats").then((r) => r.json());
           state.data.stats = freshStats;
           refreshKpis(freshStats);
+          await refreshAnalytics();
           await selectProblem(id, false);
         } catch (err) {
           if (out) out.textContent = `Action error: ${err.message}`;
@@ -925,6 +1614,8 @@
       if (bConfirm) bConfirm.addEventListener("click", () => devAction("verifier", `/api/v1/problems/${encodeURIComponent(id)}/field-confirm`));
       const bAssign = document.getElementById("actAssign");
       if (bAssign) bAssign.addEventListener("click", () => devAction("admin", `/api/v1/problems/${encodeURIComponent(id)}/assign`, { crew: "crew01" }));
+      const bEsc = document.getElementById("actEscalate");
+      if (bEsc) bEsc.addEventListener("click", () => devAction("admin", `/api/v1/problems/${encodeURIComponent(id)}/escalate`, { note: "Immediate public hazard dispatch triggered from Authority Command" }));
       const bVerFix = document.getElementById("actVerifyFixed");
       if (bVerFix) bVerFix.addEventListener("click", () => devAction("verifier", `/api/v1/problems/${encodeURIComponent(id)}/verify`, { outcome: "fixed" }));
       const bVerReopen = document.getElementById("actVerifyReopen");
@@ -952,30 +1643,282 @@
 
     const tbody = document.querySelector("#ptable tbody");
     if (rows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--cd-muted);padding:28px">No road defects match the current filter. Clear search or switch status filter to view all records.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--cd-muted);padding:28px">No road defects match the current filter.</td></tr>`;
       return;
     }
 
     tbody.innerHTML = rows.map((p, i) => {
       const dist = haversineM(state.userLoc.lat, state.userLoc.lon, p.lat, p.lon);
-      const det = (state.data?.details || {})[p.id];
-      const why = det && det.explanation ? det.explanation.slice(0, 2).map(esc).join(" · ") : `${esc(p.severity)} severity`;
-      const color = COLORS[p.status] || "#FFFFFF";
-      return `<tr data-id="${esc(p.id)}" class="${p.id === state.selectedId ? "selected-row" : ""}">
+      const color = p.is_emergency ? "#D97757" : (COLORS[p.status] || "#FFFFFF");
+      const slaTag = p.is_emergency
+        ? `<span class="tag-flag tag-emergency">4h EMERG</span>`
+        : p.sla_breached
+          ? `<span class="tag-flag tag-sla-breach">SLA LATE</span>`
+          : `<span class="tag-flag">${p.sla_hours || 48}h SLA</span>`;
+      return `<tr data-id="${esc(p.id)}" tabindex="0" role="button" aria-label="Inspect defect ${esc(p.id)} on ${esc(p.road)}, priority ${p.priority}" class="${p.id === state.selectedId ? "selected-row" : ""}">
         <td class="mono">${i + 1}</td>
-        <td><strong style="color:var(--cd-ivory)">${esc(p.id)}</strong><br><span class="meta-line">${esc(p.severity)}</span></td>
-        <td>${esc(p.road)}<br><span class="meta-line">${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}</span></td>
-        <td><span class="swatch" style="background:${color};margin-right:6px"></span>${esc(LABELS[p.status] || p.status)}</td>
-        <td>${p.trust === "CONFIRMED" ? "Confirmed" : "Unverified"} · <span class="mono">${p.n_reporters}</span></td>
-        <td class="mono" style="text-align:right">${fmtDist(dist)}</td>
+        <td><strong style="color:var(--cd-ivory)">${esc(p.id)}</strong><br><span class="meta-line">${esc((p.category || "pothole").replaceAll("_", " "))} · ${esc(p.severity)}</span></td>
+        <td>${esc(p.road)}<br><span class="meta-line">${fmtDist(dist)} away</span></td>
+        <td><span class="swatch" style="background:${color};margin-right:6px" aria-hidden="true"></span>${esc(p.stage_label || statusLabel(p.status))}<br>${slaTag}</td>
+        <td style="font-size:13px">${esc(p.department || "Road Engineering")}</td>
+        <td>${p.trust === "CONFIRMED" ? "Confirmed" : "Unverified"} · <span class="mono">${p.n_reporters} rep / ${p.upvotes ?? p.n_reporters} votes</span></td>
+        <td class="mono" style="text-align:right">${fmtInr(p.estimated_cost_inr || 16000)}</td>
         <td class="mono" style="text-align:right;color:var(--cd-ivory)"><strong>${p.priority}</strong></td>
-        <td class="meta-line">${why}</td>
       </tr>`;
     }).join("");
 
     tbody.querySelectorAll("tr[data-id]").forEach((tr) => {
       tr.addEventListener("click", () => selectProblem(tr.dataset.id, true));
+      tr.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          selectProblem(tr.dataset.id, true);
+        }
+      });
     });
+  }
+
+  function renderWards(analytics) {
+    const tbody = document.querySelector("#wardsTable tbody");
+    const rows = analytics?.corridors || [];
+    if (rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" style="color:var(--cd-muted)">Corridor analytics unavailable.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = rows.map((c) => `
+      <tr>
+        <td style="font-weight:500;color:var(--cd-ivory)">${esc(c.corridor)}</td>
+        <td class="mono" style="text-align:right">${c.total}</td>
+        <td class="mono" style="text-align:right">${c.open + c.reopened}</td>
+        <td class="mono" style="text-align:right">${c.claimed}</td>
+        <td class="mono" style="text-align:right">${c.verified}</td>
+        <td class="mono" style="text-align:right;color:${c.sla_breached > 0 ? "#f4d191" : "var(--cd-muted)"}">${c.sla_breached || 0}</td>
+        <td class="mono" style="text-align:right">${fmtInr(c.estimated_cost_inr || 0)}</td>
+        <td class="mono" style="text-align:right;color:var(--cd-gold)"><strong>${c.mean_priority}</strong></td>
+      </tr>
+    `).join("");
+
+    // Authority & Budget cards + Department table
+    const cardsEl = document.getElementById("authorityCards");
+    if (cardsEl && analytics) {
+      const cards = [
+        [analytics.pending_count ?? 0, "Pending municipal repairs"],
+        [analytics.sla_breached_count ?? 0, "Active SLA deadline breaches"],
+        [analytics.repeat_failures ?? 0, "Repeat-failure reopenings"],
+        [fmtInr(analytics.estimated_budget_inr || 0), "Estimated active budget"],
+      ];
+      cardsEl.innerHTML = cards.map((c) => `
+        <div class="panel summary-card">
+          <div class="num" style="font-size:30px">${esc(c[0])}</div>
+          <div class="kpi-label">${esc(c[1])}</div>
+        </div>
+      `).join("");
+    }
+
+    const deptTbody = document.querySelector("#deptTable tbody");
+    const depts = analytics?.departments || [];
+    if (deptTbody) {
+      deptTbody.innerHTML = depts.length
+        ? depts.map((d) => `
+            <tr>
+              <td style="font-weight:500;color:var(--cd-ivory)">${esc(d.department)}</td>
+              <td class="mono" style="text-align:right">${d.pending}</td>
+              <td class="mono" style="text-align:right">${d.resolved}</td>
+              <td class="mono" style="text-align:right;color:${d.emergency_count > 0 ? "#f6b6a2" : "var(--cd-muted)"}">${d.emergency_count}</td>
+              <td class="mono" style="text-align:right;color:${d.sla_breached > 0 ? "#f4d191" : "var(--cd-muted)"}">${d.sla_breached}</td>
+              <td class="mono" style="text-align:right;color:var(--cd-gold)">${fmtInr(d.estimated_budget_inr)}</td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="6" style="color:var(--cd-muted)">Department summary loading…</td></tr>`;
+    }
+  }
+
+  function renderEquityAndPeers(equity, peers) {
+    const eqBody = document.querySelector("#equityTable tbody");
+    const eqNote = document.getElementById("equityCalibrationNote");
+    if (eqNote && equity) {
+      const gap = equity.equity_gap_pct ?? 0;
+      const cal = (equity.priority_calibration?.shift_notes || [])[0] || "";
+      eqNote.textContent = `Inter-class resolution gap: ${gap}% · ${cal}`;
+    }
+    if (eqBody) {
+      const classes = equity?.road_class_breakdown || [];
+      eqBody.innerHTML = classes.length
+        ? classes.map((r) => `
+            <tr>
+              <td style="font-weight:500;color:var(--cd-ivory)">${esc(r.road_class)}</td>
+              <td class="mono" style="text-align:right">${r.total}</td>
+              <td class="mono" style="text-align:right">${r.resolved}</td>
+              <td class="mono" style="text-align:right;color:var(--cd-gold)">${r.resolution_rate_pct}%</td>
+              <td class="mono" style="text-align:right">${r.median_fix_hours !== null ? r.median_fix_hours + "h" : "—"}</td>
+              <td class="mono" style="text-align:right">${r.mean_fix_hours !== null ? r.mean_fix_hours + "h" : "—"}</td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="6" style="color:var(--cd-muted)">Equity telemetry loading…</td></tr>`;
+    }
+
+    const peerBox = document.getElementById("federationPeersList");
+    if (peerBox) {
+      if (Array.isArray(peers) && peers.length > 0) {
+        peerBox.innerHTML = peers.map((peer) =>
+          `<div style="margin-top:4px">• <strong style="color:#0b1220">${esc(peer.node_id)}</strong> (${esc(peer.city)}) · ${esc(peer.status || "active")} · ${esc(peer.endpoint_url)}</div>`
+        ).join("");
+      } else {
+        peerBox.textContent = "Standalone municipal node active (register additional peers via POST /api/v1/federation/peers).";
+      }
+    }
+  }
+
+  function renderDigitalTwinAndPredictions(twin, predictions) {
+    const svg = document.getElementById("digitalTwinSvg");
+    const segLabel = document.getElementById("twinSegmentSelected");
+    if (svg && Array.isArray(twin)) {
+      const lanes = twin.slice(0, 7);
+      const colors = { good: "#3BA776", fair: "#C8A96B", critical: "#D97757" };
+      svg.innerHTML = `
+        <defs>
+          <linearGradient id="twinGridBg" x1="0" x2="1" y1="0" y2="1">
+            <stop offset="0%" stop-color="#0D1524"/>
+            <stop offset="100%" stop-color="#050914"/>
+          </linearGradient>
+        </defs>
+        <rect x="0" y="0" width="640" height="330" rx="10" fill="url(#twinGridBg)" stroke="#1F2A3A"/>
+        ${lanes.map((seg, i) => {
+          const y = 38 + i * 38;
+          const x = 44 + i * 16;
+          const w = 420 - i * 8;
+          const fill = colors[seg.condition_band] || "#C8A96B";
+          const pctW = Math.max(24, Math.round((seg.pci_score / 100) * (w - 150)));
+          return `<g data-twin-idx="${i}" style="cursor:pointer" tabindex="0">
+            <polygon points="${x},${y} ${x + w},${y - 12} ${x + w + 18},${y + 8} ${x + 18},${y + 20}" fill="#131E33" stroke="${fill}" stroke-width="1.5"/>
+            <rect x="${x + 18}" y="${y + 3}" width="${pctW}" height="6" rx="2" fill="${fill}" opacity="0.9"/>
+            <text x="${x + 14}" y="${y - 4}" fill="#F4F3EF" font-family="Manrope, sans-serif" font-size="11" font-weight="600">${esc(seg.name.slice(0, 28))}</text>
+            <text x="${x + w - 8}" y="${y + 4}" text-anchor="end" fill="#D9E0E8" font-family="IBM Plex Mono, monospace" font-size="11">PCI ${seg.pci_score}</text>
+          </g>`;
+        }).join("")}
+      `;
+      svg.querySelectorAll("[data-twin-idx]").forEach((g) => {
+        const pick = () => {
+          const s = lanes[Number(g.getAttribute("data-twin-idx"))];
+          if (s && segLabel) {
+            segLabel.textContent = `${s.name} · PCI ${s.pci_score}/100 · ${s.active_defects} active (${fmtInr(s.estimated_repair_inr)})`;
+          }
+        };
+        g.addEventListener("click", pick);
+        g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+      });
+    }
+
+    const mNote = document.getElementById("predictMoistureNote");
+    if (mNote && predictions) {
+      mNote.textContent = `Moisture: ${predictions.moisture_risk} · ${predictions.monsoon_note}`;
+    }
+
+    const predBody = document.querySelector("#predTable tbody");
+    const zones = predictions?.predicted_zones || [];
+    if (predBody) {
+      predBody.innerHTML = zones.length
+        ? zones.map((z) => `
+            <tr>
+              <td style="font-weight:500;color:var(--cd-ivory)">${esc(z.corridor)}</td>
+              <td class="mono" style="text-align:right;color:${z.risk_band === "critical" ? "#f6b6a2" : "var(--cd-gold)"}"><strong>${z.risk_score}%</strong></td>
+              <td class="mono" style="text-align:right">${z.predicted_window_days}d</td>
+              <td class="mono" style="text-align:right">${fmtInr(z.recommended_preventive_budget_inr)}</td>
+              <td class="meta-line">${z.drivers.slice(0, 2).map(esc).join(" · ")}</td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="5" style="color:var(--cd-muted)">Predictive telemetry loading…</td></tr>`;
+    }
+  }
+
+  function renderTransparencyAndLeaderboards(transparency, baseContributors) {
+    const strip = document.getElementById("transparencyStrip");
+    if (strip && transparency) {
+      const items = [
+        [`${transparency.resolution_rate_pct}%`, "Citywide resolution rate"],
+        [`${transparency.avg_fix_hours}h`, "Mean verified fix time"],
+        [`${transparency.sla_compliance_pct}%`, "SLA deadline adherence"],
+        [`${transparency.emergency_open_count}`, "Active 4h emergency dispatches"],
+      ];
+      strip.innerHTML = items.map((x) => `
+        <div class="panel summary-card">
+          <div class="num" style="font-size:30px;color:#0b1220">${esc(x[0])}</div>
+          <div class="meta-line" style="margin-top:6px">${esc(x[1])}</div>
+        </div>
+      `).join("");
+    }
+
+    const wBody = document.querySelector("#wardLbTable tbody");
+    if (wBody && transparency?.ward_leaderboard) {
+      wBody.innerHTML = transparency.ward_leaderboard.map((w) => `
+        <tr>
+          <td style="font-weight:500;color:#0b1220">${esc(w.ward)}</td>
+          <td class="mono" style="text-align:right">${w.resolved}</td>
+          <td class="mono" style="text-align:right">${w.pending}</td>
+          <td class="mono" style="text-align:right;color:#7a5f27"><strong>${w.resolution_rate_pct}%</strong></td>
+        </tr>
+      `).join("");
+    }
+
+    renderCitizenLeaderboard(baseContributors || [], []);
+  }
+
+  function renderCitizenLeaderboard(nodeRows, firestoreRows) {
+    const cBody = document.querySelector("#citizenLbTable tbody");
+    if (!cBody) return;
+    const mergedMap = new Map();
+    for (const r of nodeRows) {
+      mergedMap.set(r.uid, {
+        display_name: r.display_name,
+        badge: r.badge,
+        verified_count: r.verified_count || 0,
+        points: r.points || 0,
+      });
+    }
+    for (const f of firestoreRows) {
+      mergedMap.set(f.uid, {
+        display_name: f.displayName || f.uid,
+        badge: f.badge || "Civic Reporter",
+        verified_count: f.verifiedReports || 0,
+        points: Number(f.points || 0),
+      });
+    }
+    const merged = Array.from(mergedMap.values()).sort((a, b) => b.points - a.points);
+    cBody.innerHTML = merged.map((c) => `
+      <tr>
+        <td style="font-weight:500;color:#0b1220">${esc(c.display_name)}</td>
+        <td class="meta-line">${esc(c.badge)}</td>
+        <td class="mono" style="text-align:right">${c.verified_count}</td>
+        <td class="mono" style="text-align:right;color:#7a5f27"><strong>${c.points} pts</strong></td>
+      </tr>
+    `).join("");
+  }
+
+  async function refreshAnalytics() {
+    try {
+      const [a, tr, pred, twin, lb, eq, peers] = await Promise.all([
+        fetch("/api/v1/analytics/wards").then((r) => r.json()),
+        fetch("/api/v1/analytics/transparency").then((r) => r.json()),
+        fetch("/api/v1/analytics/predictions").then((r) => r.json()),
+        fetch("/api/v1/digital-twin/segments").then((r) => r.json()),
+        fetch("/api/v1/leaderboard").then((r) => r.json()),
+        fetch("/api/v1/analytics/equity").then((r) => r.json()),
+        fetch("/api/v1/federation/peers").then((r) => r.json()),
+      ]);
+      state.data.analytics = a;
+      state.data.transparency = tr;
+      state.data.predictions = pred;
+      state.data.twin = twin;
+      state.data.leaderboard = lb;
+      state.data.equity = eq;
+      state.data.peers = peers;
+      renderWards(a);
+      renderEquityAndPeers(eq, peers);
+      renderDigitalTwinAndPredictions(twin, pred);
+      renderTransparencyAndLeaderboards(tr, lb);
+      drawHeatmap();
+      drawPredictions();
+    } catch {}
   }
 
   function renderStack(stack) {
@@ -985,7 +1928,7 @@
       tbody.innerHTML = `<tr><td colspan="6" style="color:var(--cd-muted)">Stack metadata unavailable.</td></tr>`;
       return;
     }
-    const statusLabel = {
+    const statusMap = {
       active: "Active",
       configured: "Configured",
       key_optional: "Optional Env Key",
@@ -997,7 +1940,7 @@
         <td class="mono">${esc(r.model)}</td>
         <td>${esc(r.provider)}</td>
         <td class="meta-line">${esc(r.tier)}</td>
-        <td>${esc(statusLabel[r.status] || r.status)}</td>
+        <td>${esc(statusMap[r.status] || r.status)}</td>
         <td style="color:var(--cd-muted)">${esc(r.purpose)}</td>
       </tr>
     `).join("");
@@ -1015,6 +1958,10 @@
     renderQueue();
     if (state.selectedId) selectProblem(state.selectedId, false);
     if (state.map) state.map.flyTo([state.userLoc.lat, state.userLoc.lon], 15, { duration: 0.6 });
+    if (state.gmap) {
+      state.gmap.panTo({ lat: state.userLoc.lat, lng: state.userLoc.lon });
+      state.gmap.setZoom(15);
+    }
 
     resolveStreetForPoint(state.userLoc.lat, state.userLoc.lon).then((geo) => {
       if (geo && geo.road) {
@@ -1071,8 +2018,16 @@
 
   function renderAll(d) {
     state.data = d;
-    const { stats, layers, problems, weather, stack } = d;
+    state.mapConfig = d.mapConfig || null;
+    const { stats, layers, problems, weather, stack, analytics, mapConfig, transparency, predictions, twin, leaderboard, equity, peers } = d;
+    window.ICOSAlerts.checkWatchedUpdates(problems);
     refreshKpis(stats);
+
+    if (mapConfig?.google_maps_api_key) {
+      const btn = document.getElementById("gmapLayerBtn");
+      if (btn) btn.style.display = "inline-block";
+      bootstrapGoogleMaps(mapConfig);
+    }
 
     document.getElementById("nodeLabel").textContent = `Cloud Dynasty · ${(stats.city || "Ahmedabad")} Pilot Node · ${stats.node_id || ""}`;
     document.getElementById("foot").textContent = `${stats.node_id || ""} · ${d.live ? "Live Node" : "Static Snapshot"}`;
@@ -1090,16 +2045,25 @@
     }
 
     document.getElementById("legend").innerHTML =
-      Object.keys(LABELS).map((k) => `<span class="legend-item"><i class="swatch" style="background:${COLORS[k]}"></i>${LABELS[k]}</span>`).join("") +
-      `<span class="legend-item"><i class="swatch" style="border:2px solid #C8A96B"></i>Hollow = AI only</span>`;
+      Object.keys(COLORS).map((k) => `<span class="legend-item"><i class="swatch" style="background:${COLORS[k]}" aria-hidden="true"></i>${esc(statusLabel(k))}</span>`).join("") +
+      `<span class="legend-item"><i class="swatch" style="background:#D97757" aria-hidden="true"></i>Emergency (4h SLA)</span>` +
+      `<span class="legend-item"><i class="swatch" style="border:2px solid #C8A96B" aria-hidden="true"></i>Hollow = AI only</span>`;
 
     initMap(layers);
+    if (mapConfig?.google_maps_api_key) {
+      setBasemap("google");
+    }
     updateLiveContextPanel();
+    renderWards(analytics);
+    renderEquityAndPeers(equity, peers);
+    renderDigitalTwinAndPredictions(twin, predictions);
+    renderTransparencyAndLeaderboards(transparency, leaderboard);
     renderStack(stack);
 
-    const topActive = problems.filter((p) => p.status !== "VERIFIED_COMPLETE").sort((a, b) => b.priority - a.priority)[0] || problems[0];
+    const requested = state.selectedId ? problems.find((p) => p.id === state.selectedId) : null;
+    const topActive = requested || problems.filter((p) => p.status !== "VERIFIED_COMPLETE").sort((a, b) => b.priority - a.priority)[0] || problems[0];
     if (topActive) {
-      selectProblem(topActive.id, false);
+      selectProblem(topActive.id, Boolean(requested));
     } else {
       renderQueue();
     }
@@ -1116,18 +2080,34 @@
       : `<div class="panel verified-card">No verified repairs recorded yet.</div>`;
   }
 
-  // Event listeners
   document.getElementById("liveGpsBtn").addEventListener("click", requestLiveLocation);
   document.getElementById("trackToggleBtn").addEventListener("click", toggleLiveTracking);
   document.getElementById("fitPilotBtn").addEventListener("click", () => {
-    if (!state.map || !state.data?.layers) return;
-    const [minLat, minLon, maxLat, maxLon] = state.data.layers.bbox;
-    state.map.fitBounds(L.latLngBounds([minLat, minLon], [maxLat, maxLon]).pad(0.08));
+    if (state.data?.layers) {
+      const [minLat, minLon, maxLat, maxLon] = state.data.layers.bbox;
+      if (state.map) state.map.fitBounds(L.latLngBounds([minLat, minLon], [maxLat, maxLon]).pad(0.08));
+      if (state.gmap) {
+        state.gmap.fitBounds({ north: maxLat, south: minLat, east: maxLon, west: minLon });
+      }
+    }
   });
   document.getElementById("toggleCorridorsBtn").addEventListener("click", (e) => {
     state.showCorridors = !state.showCorridors;
     e.currentTarget.classList.toggle("active", state.showCorridors);
+    e.currentTarget.setAttribute("aria-pressed", String(state.showCorridors));
     if (state.data?.layers) drawCorridors(state.data.layers);
+  });
+  document.getElementById("toggleHeatmapBtn").addEventListener("click", (e) => {
+    state.showHeatmap = !state.showHeatmap;
+    e.currentTarget.classList.toggle("active", state.showHeatmap);
+    e.currentTarget.setAttribute("aria-pressed", String(state.showHeatmap));
+    drawHeatmap();
+  });
+  document.getElementById("togglePredictBtn").addEventListener("click", (e) => {
+    state.showPredictions = !state.showPredictions;
+    e.currentTarget.classList.toggle("active", state.showPredictions);
+    e.currentTarget.setAttribute("aria-pressed", String(state.showPredictions));
+    drawPredictions();
   });
 
   document.querySelectorAll("#statusFilters .seg-btn").forEach((btn) => {
@@ -1140,7 +2120,7 @@
   });
 
   document.querySelectorAll("#basemapSwitch .seg-btn").forEach((btn) => {
-    btn.addEventListener("click", () => setBasemap(btn.dataset.layer || "dark"));
+    btn.addEventListener("click", () => setBasemap(btn.dataset.layer || "voyager"));
   });
 
   document.getElementById("queueFilter").addEventListener("input", (e) => {
@@ -1153,43 +2133,123 @@
     renderQueue();
   });
 
-  // Search bar (OSM Nominatim + Pilot fallback)
+  // Search with Google Places AutocompleteSuggestion (when key active & not quota-halted) + fallback to /api/v1/city/search
   const searchForm = document.getElementById("searchForm");
   const searchInput = document.getElementById("searchInput");
   const searchResults = document.getElementById("searchResults");
-  searchForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const q = searchInput.value.trim();
-    if (q.length < 2) return;
-    searchResults.style.display = "block";
-    searchResults.innerHTML = `<button type="button" disabled>Searching Ahmedabad streets…</button>`;
-    try {
-      const items = await fetch(`/api/v1/city/search?q=${encodeURIComponent(q)}`).then((r) => r.json());
-      if (!Array.isArray(items) || items.length === 0) {
-        searchResults.innerHTML = `<button type="button" disabled>No matching streets or landmarks found.</button>`;
-        return;
-      }
-      searchResults.innerHTML = items.map((it, idx) =>
-        `<button type="button" data-idx="${idx}"><strong>${esc(it.name)}</strong><br><span class="meta-line">${esc(it.type)} · ${it.lat.toFixed(4)}, ${it.lon.toFixed(4)}</span></button>`
-      ).join("");
-      searchResults.querySelectorAll("button[data-idx]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const item = items[Number(btn.dataset.idx)];
-          searchResults.style.display = "none";
-          if (state.map && item) {
-            state.map.flyTo([item.lat, item.lon], 16, { duration: 0.65 });
-          }
-        });
-      });
-    } catch {
-      searchResults.innerHTML = `<button type="button" disabled>Search temporarily unavailable.</button>`;
+  let lastSearchTimer = null;
+
+  async function runPlaceSearch(q, isSubmit) {
+    if (q.length < 2) {
+      searchResults.style.display = "none";
+      return;
     }
+    searchResults.style.display = "block";
+    if (isSubmit) {
+      searchResults.innerHTML = `<button type="button" disabled>Searching Ahmedabad streets…</button>`;
+    }
+
+    const candidates = [];
+    if (state.mapConfig?.google_maps_api_key && window.google?.maps && !state.placesQuotaHalted) {
+      try {
+        const { AutocompleteSuggestion, AutocompleteSessionToken } = await window.google.maps.importLibrary("places");
+        if (!state.placesSessionToken) {
+          state.placesSessionToken = new AutocompleteSessionToken();
+        }
+        const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions({
+          input: q + " Ahmedabad",
+          sessionToken: state.placesSessionToken,
+          locationBias: { center: { lat: 23.039, lng: 72.56 }, radius: 15000 },
+        });
+        for (const s of (suggestions || []).slice(0, 4)) {
+          if (s.placePrediction) {
+            candidates.push({
+              name: s.placePrediction.text?.toString() || q,
+              type: "Google Places",
+              placePrediction: s.placePrediction,
+              lat: null,
+              lon: null,
+            });
+          }
+        }
+      } catch (err) {
+        const msg = String(err?.message || err);
+        if (msg.includes("OVER_QUERY_LIMIT") || msg.includes("RESOURCE_EXHAUSTED") || msg.includes("429")) {
+          window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+        }
+      }
+    }
+
+    if (candidates.length === 0 || isSubmit) {
+      try {
+        const items = await fetch(`/api/v1/city/search?q=${encodeURIComponent(q)}`).then((r) => r.json());
+        if (Array.isArray(items)) {
+          for (const it of items) candidates.push(it);
+        }
+      } catch {}
+    }
+
+    if (candidates.length === 0) {
+      searchResults.innerHTML = `<button type="button" disabled>No matching streets or landmarks found.</button>`;
+      return;
+    }
+
+    searchResults.innerHTML = candidates.map((it, idx) =>
+      `<button type="button" data-idx="${idx}"><strong>${esc(it.name)}</strong><br><span class="meta-line">${esc(it.type || "Location")}${it.lat ? ` · ${it.lat.toFixed(4)}, ${it.lon.toFixed(4)}` : " · Tap to resolve & pan"}</span></button>`
+    ).join("");
+
+    searchResults.querySelectorAll("button[data-idx]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const item = candidates[Number(btn.dataset.idx)];
+        searchResults.style.display = "none";
+        let lat = item.lat;
+        let lon = item.lon;
+        if ((!lat || !lon) && item.placePrediction) {
+          try {
+            const place = item.placePrediction.toPlace();
+            await place.fetchFields({ fields: ["displayName", "location"] });
+            if (place.location) {
+              lat = place.location.lat();
+              lon = place.location.lng();
+            }
+            state.placesSessionToken = null;
+          } catch (err) {
+            const msg = String(err?.message || err);
+            if (msg.includes("OVER_QUERY_LIMIT") || msg.includes("RESOURCE_EXHAUSTED")) {
+              window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+            }
+          }
+        }
+        if (lat && lon) {
+          if (state.map) state.map.flyTo([lat, lon], 16, { duration: 0.65 });
+          if (state.gmap) {
+            state.gmap.panTo({ lat, lng: lon });
+            state.gmap.setZoom(16);
+          }
+        }
+      });
+    });
+  }
+
+  searchInput.addEventListener("input", () => {
+    clearTimeout(lastSearchTimer);
+    const q = searchInput.value.trim();
+    if (q.length < 3) {
+      searchResults.style.display = "none";
+      return;
+    }
+    lastSearchTimer = setTimeout(() => runPlaceSearch(q, false), 300);
   });
+
+  searchForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    runPlaceSearch(searchInput.value.trim(), true);
+  });
+
   document.addEventListener("click", (e) => {
     if (!searchForm.contains(e.target)) searchResults.style.display = "none";
   });
 
-  // Stage-2 provider probe
   document.getElementById("probeProvidersBtn").addEventListener("click", async () => {
     const out = document.getElementById("probeOut");
     out.textContent = "Checking server-side Stage-2 AI providers…";
@@ -1202,7 +2262,6 @@
     }
   });
 
-  // Ed25519 federation signature verification
   document.getElementById("verifyFedBtn").addEventListener("click", async () => {
     const out = document.getElementById("fedStatus");
     out.textContent = "Verifying Ed25519 signature…";

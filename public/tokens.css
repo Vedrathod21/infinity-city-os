@@ -5,9 +5,9 @@
   --cd-midnight: #080F1D;
   --cd-surface: #0D1524;
 
-  /* Typography */
+  /* Typography (WCAG AA compliant contrast on #030509 and #080F1D) */
   --cd-ivory: #F4F3EF;
-  --cd-muted: #929CAB;
+  --cd-muted: #A6B1C2;
   --cd-silver: #D9E0E8;
 
   /* Accents 10% */
@@ -312,4 +312,169 @@ footer {
 
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 2000;
+  background: var(--cd-gold);
+  color: var(--cd-black);
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-weight: 600;
+}
+.skip-link:focus { left: 16px; }
+
+.offline-banner {
+  display: none;
+  background: rgba(217, 155, 59, 0.16);
+  border-bottom: 1px solid var(--cd-amber);
+  color: var(--cd-ivory);
+  text-align: center;
+  padding: 8px 16px;
+  font-size: 13px;
+}
+
+.ba-compare {
+  position: relative;
+  width: 100%;
+  height: 190px;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid var(--cd-border);
+  margin-top: 10px;
+  background: var(--cd-black);
+}
+.ba-compare img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.ba-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--cd-gold);
+  pointer-events: none;
+}
+.ba-slider {
+  width: 100%;
+  margin-top: 8px;
+  accent-color: var(--cd-gold);
+}
+
+/* Google Maps Demo Key Quota Warning Banner (sticky, high-contrast) */
+.gmp-quota-banner {
+  display: none;
+  position: sticky;
+  top: 0;
+  z-index: 1500;
+  background: #fef3c7;
+  border-bottom: 1px solid #f59e0b;
+  color: #451a03;
+  padding: 10px 16px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.gmp-quota-banner.show {
+  display: block;
+}
+.gmp-quota-banner a {
+  text-decoration: underline;
+  font-weight: 600;
+  color: #78350f;
+}
+
+.tag-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--cd-border);
+  font-family: var(--cd-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.tag-emergency {
+  border-color: #d97757;
+  color: #f6b6a2;
+  background: rgba(217, 119, 87, 0.14);
+}
+.tag-sla-breach {
+  border-color: var(--cd-amber);
+  color: #f4d191;
+  background: rgba(217, 155, 59, 0.14);
+}
+.tag-ok {
+  border-color: rgba(59, 167, 118, 0.55);
+  color: #8ee0b7;
+}
+
+.hdr-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.twin-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+.twin-canvas {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.twin-svg {
+  width: 100%;
+  height: auto;
+  min-height: 310px;
+  display: block;
+}
+
+.auth-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.summary-strip-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.summary-card {
+  padding: 16px 18px;
+}
+
+@media (max-width: 960px) {
+  .twin-grid { grid-template-columns: 1fr; }
+  .summary-strip-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

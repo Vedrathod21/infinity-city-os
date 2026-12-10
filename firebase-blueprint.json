@@ -1,0 +1,153 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Server-provisioned administrator marker for role verification.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "UserProfilePublic": {
+      "title": "UserProfilePublic",
+      "description": "Public civic contributor profile and gamification summary (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["citizen", "crew", "verifier", "admin"] },
+        "civicPoints": { "type": "integer" },
+        "badge": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "reportsCount": { "type": "integer" },
+        "verifiedCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "civicPoints", "badge", "reportsCount", "verifiedCount", "createdAt", "updatedAt"]
+    },
+    "UserProfilePrivate": {
+      "title": "UserProfilePrivate",
+      "description": "Owner-isolated PII and notification preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "preferredLang": { "type": "string", "enum": ["en", "hi", "gu"] },
+        "notificationsEnabled": { "type": "boolean" },
+        "fcmToken": { "type": "string", "maxLength": 512 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "preferredLang", "notificationsEnabled", "createdAt", "updatedAt"]
+    },
+    "CivicProblem": {
+      "title": "CivicProblem",
+      "description": "Mapped civic infrastructure defect synced with authority SLA and priority.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "enum": ["pothole", "open_manhole", "fallen_tree", "road_collapse", "drainage_overflow"] },
+        "road": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "lat": { "type": "number" },
+        "lon": { "type": "number" },
+        "status": { "type": "string", "enum": ["OPEN", "ASSIGNED", "REPAIR_CLAIMED", "VERIFIED_COMPLETE", "REOPENED"] },
+        "severity": { "type": "string", "enum": ["none", "low", "medium", "high", "critical"] },
+        "priority": { "type": "number" },
+        "department": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "slaHours": { "type": "integer" },
+        "estimatedCostInr": { "type": "integer" },
+        "isEmergency": { "type": "boolean" },
+        "upvotes": { "type": "integer" },
+        "assignedCrew": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "category", "road", "lat", "lon", "status", "severity", "priority", "department", "slaHours", "estimatedCostInr", "isEmergency", "upvotes", "createdAt", "updatedAt"]
+    },
+    "AuthorityAction": {
+      "title": "AuthorityAction",
+      "description": "Audit-linked municipal dispatch or verification action on a civic problem.",
+      "type": "object",
+      "properties": {
+        "problemId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actionType": { "type": "string", "enum": ["assign", "claim_repair", "verify", "upvote", "escalate_emergency"] },
+        "fromStatus": { "type": "string", "maxLength": 32 },
+        "toStatus": { "type": "string", "maxLength": 32 },
+        "note": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["problemId", "actorId", "actionType", "note", "createdAt"]
+    },
+    "CitizenReportRecord": {
+      "title": "CitizenReportRecord",
+      "description": "Citizen submission metadata and Gemini multimodal triage outcome (no binary blobs).",
+      "type": "object",
+      "properties": {
+        "reportId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "problemId": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "severity": { "type": "string", "enum": ["none", "low", "medium", "high", "critical"] },
+        "department": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "suggestedAction": { "type": "string", "maxLength": 260 },
+        "isEmergency": { "type": "boolean" },
+        "aiModel": { "type": "string", "maxLength": 120 },
+        "confidence": { "type": "number" },
+        "note": { "type": "string", "maxLength": 500 },
+        "lat": { "type": "number" },
+        "lon": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reportId", "ownerId", "category", "severity", "department", "isEmergency", "lat", "lon", "createdAt"]
+    },
+    "CivicLeaderboardEntry": {
+      "title": "CivicLeaderboardEntry",
+      "description": "Public civic gamification ranking entry without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "points": { "type": "integer" },
+        "badge": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "verifiedReports": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "points", "badge", "verifiedReports", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Server-managed administrator membership records."
+    },
+    "/users/{userId}/public/{docId}": {
+      "schema": { "$ref": "#/entities/UserProfilePublic" },
+      "description": "Non-PII public civic contributor profile (docId: profile)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserProfilePrivate" },
+      "description": "Owner-only PII and notification preferences (docId: info)."
+    },
+    "/problems/{problemId}": {
+      "schema": { "$ref": "#/entities/CivicProblem" },
+      "description": "Synchronized civic defect tracking records with SLA and cost estimates."
+    },
+    "/problems/{problemId}/actions/{actionId}": {
+      "schema": { "$ref": "#/entities/AuthorityAction" },
+      "description": "Subcollection of municipal actions anchored to parent problemId."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/CitizenReportRecord" },
+      "description": "User-scoped citizen defect observations and multimodal triage records."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/CivicLeaderboardEntry" },
+      "description": "Public civic points and verification badge leaderboard."
+    }
+  }
+}

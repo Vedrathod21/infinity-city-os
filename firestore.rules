@@ -1,0 +1,285 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'kitoboti30@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidUserPublic(data) {
+      return data.keys().hasAll([
+        'uid', 'displayName', 'role', 'civicPoints', 'badge', 'reportsCount', 'verifiedCount', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'displayName', 'role', 'civicPoints', 'badge', 'reportsCount', 'verifiedCount', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+      data.role is string && data.role in ['citizen', 'crew', 'verifier', 'admin'] &&
+      data.civicPoints is int && data.civicPoints >= 0 && data.civicPoints <= 1000000 &&
+      data.badge is string && data.badge.size() >= 1 && data.badge.size() <= 40 &&
+      data.reportsCount is int && data.reportsCount >= 0 && data.reportsCount <= 100000 &&
+      data.verifiedCount is int && data.verifiedCount >= 0 && data.verifiedCount <= 100000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'preferredLang', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
+      data.keys().hasOnly(['uid', 'email', 'preferredLang', 'notificationsEnabled', 'fcmToken', 'createdAt', 'updatedAt']) &&
+      isValidId(data.uid) &&
+      (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+      data.preferredLang is string && data.preferredLang in ['en', 'hi', 'gu'] &&
+      data.notificationsEnabled is bool &&
+      (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidProblem(data) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'category', 'road', 'lat', 'lon', 'status', 'severity',
+        'priority', 'department', 'slaHours', 'estimatedCostInr', 'isEmergency', 'upvotes', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'ownerId', 'category', 'road', 'lat', 'lon', 'status', 'severity',
+        'priority', 'department', 'slaHours', 'estimatedCostInr', 'isEmergency', 'upvotes', 'assignedCrew', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.ownerId) &&
+      data.category is string && data.category in ['pothole', 'open_manhole', 'fallen_tree', 'road_collapse', 'drainage_overflow'] &&
+      data.road is string && data.road.size() >= 1 && data.road.size() <= 140 &&
+      data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+      data.lon is number && data.lon >= -180 && data.lon <= 180 &&
+      data.status is string && data.status in ['OPEN', 'ASSIGNED', 'REPAIR_CLAIMED', 'VERIFIED_COMPLETE', 'REOPENED'] &&
+      data.severity is string && data.severity in ['none', 'low', 'medium', 'high', 'critical'] &&
+      data.priority is number && data.priority >= 0 && data.priority <= 100 &&
+      data.department is string && data.department.size() >= 2 && data.department.size() <= 80 &&
+      data.slaHours is int && data.slaHours >= 1 && data.slaHours <= 720 &&
+      data.estimatedCostInr is int && data.estimatedCostInr >= 0 && data.estimatedCostInr <= 50000000 &&
+      data.isEmergency is bool &&
+      data.upvotes is int && data.upvotes >= 1 && data.upvotes <= 1000000 &&
+      (!('assignedCrew' in data) || (data.assignedCrew is string && data.assignedCrew.size() <= 80)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAction(data, parentProblemId) {
+      return data.keys().hasAll(['problemId', 'actorId', 'actionType', 'note', 'createdAt']) &&
+      data.keys().hasOnly(['problemId', 'actorId', 'actionType', 'fromStatus', 'toStatus', 'note', 'createdAt']) &&
+      isValidId(data.problemId) &&
+      data.problemId == parentProblemId &&
+      isValidId(data.actorId) &&
+      data.actionType is string && data.actionType in ['assign', 'claim_repair', 'verify', 'upvote', 'escalate_emergency'] &&
+      (!('fromStatus' in data) || (data.fromStatus is string && data.fromStatus.size() <= 32)) &&
+      (!('toStatus' in data) || (data.toStatus is string && data.toStatus.size() <= 32)) &&
+      data.note is string && data.note.size() <= 400 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll([
+        'reportId', 'ownerId', 'category', 'severity', 'department', 'isEmergency', 'lat', 'lon', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'reportId', 'ownerId', 'problemId', 'category', 'severity', 'department',
+        'suggestedAction', 'isEmergency', 'aiModel', 'confidence', 'note', 'lat', 'lon', 'createdAt'
+      ]) &&
+      isValidId(data.reportId) &&
+      isValidId(data.ownerId) &&
+      (!('problemId' in data) || isValidId(data.problemId)) &&
+      data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+      data.severity is string && data.severity in ['none', 'low', 'medium', 'high', 'critical'] &&
+      data.department is string && data.department.size() >= 2 && data.department.size() <= 80 &&
+      (!('suggestedAction' in data) || (data.suggestedAction is string && data.suggestedAction.size() <= 260)) &&
+      data.isEmergency is bool &&
+      (!('aiModel' in data) || (data.aiModel is string && data.aiModel.size() <= 120)) &&
+      (!('confidence' in data) || (data.confidence is number && data.confidence >= 0 && data.confidence <= 1)) &&
+      (!('note' in data) || (data.note is string && data.note.size() <= 500)) &&
+      data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+      data.lon is number && data.lon >= -180 && data.lon <= 180 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'points', 'badge', 'verifiedReports', 'updatedAt']) &&
+      data.keys().hasOnly(['uid', 'displayName', 'points', 'badge', 'verifiedReports', 'updatedAt']) &&
+      isValidId(data.uid) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+      data.points is int && data.points >= 0 && data.points <= 1000000 &&
+      data.badge is string && data.badge.size() >= 1 && data.badge.size() <= 40 &&
+      data.verifiedReports is int && data.verifiedReports >= 0 && data.verifiedReports <= 100000 &&
+      data.updatedAt is timestamp;
+    }
+
+    // Read-only connectivity verification document
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+
+    // Server-managed administrator lookup
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isSignedIn() && (isOwner(adminId) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // Split User Profiles: public vs isolated PII
+    match /users/{userId}/public/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && docId == 'profile';
+      allow list: if false;
+      allow create: if isValidId(userId) && isValidId(docId) && docId == 'profile' &&
+        isVerified() && isOwner(userId) && isValidUserPublic(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().role == 'citizen' &&
+        incoming().civicPoints == 0 &&
+        incoming().reportsCount == 0 &&
+        incoming().verifiedCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidId(docId) && docId == 'profile' &&
+        isVerified() && isValidUserPublic(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().verifiedCount == existing().verifiedCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'civicPoints', 'badge', 'reportsCount', 'updatedAt']) &&
+            incoming().civicPoints >= existing().civicPoints &&
+            incoming().civicPoints <= existing().civicPoints + 50 &&
+            incoming().reportsCount >= existing().reportsCount &&
+            incoming().reportsCount <= existing().reportsCount + 1
+          )
+        );
+      allow delete: if isValidId(userId) && isValidId(docId) && isAdmin();
+    }
+
+    match /users/{userId}/private/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && docId == 'info' && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isValidId(userId) && isValidId(docId) && docId == 'info' &&
+        isVerified() && isOwner(userId) && isValidUserPrivate(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidId(docId) && docId == 'info' &&
+        isVerified() && isOwner(userId) && isValidUserPrivate(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['preferredLang', 'notificationsEnabled', 'fcmToken', 'email', 'updatedAt']);
+      allow delete: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+    }
+
+    // Civic Problems synced for transparency and SLA workflow
+    match /problems/{problemId} {
+      allow get: if isValidId(problemId);
+      allow list: if existing().status in ['OPEN', 'ASSIGNED', 'REPAIR_CLAIMED', 'VERIFIED_COMPLETE', 'REOPENED'];
+      allow create: if isValidId(problemId) && isVerified() && isValidProblem(incoming()) &&
+        incoming().id == problemId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status == 'OPEN' &&
+        incoming().upvotes == 1 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(problemId) && isVerified() && isValidProblem(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().status != 'VERIFIED_COMPLETE' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['upvotes', 'updatedAt']) &&
+            incoming().upvotes == existing().upvotes + 1
+          )
+        );
+      allow delete: if isValidId(problemId) && isAdmin();
+
+      // Master Gate subcollection checking parent problem existence
+      match /actions/{actionId} {
+        allow get: if isValidId(problemId) && isValidId(actionId) && isSignedIn() &&
+          (isAdmin() || get(/databases/$(database)/documents/problems/$(problemId)).data.ownerId == request.auth.uid);
+        allow list: if isSignedIn() && (isAdmin() || existing().actorId == request.auth.uid);
+        allow create: if isValidId(problemId) && isValidId(actionId) && isVerified() &&
+          isValidAction(incoming(), problemId) &&
+          incoming().actorId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/problems/$(problemId));
+        allow update, delete: if isValidId(problemId) && isValidId(actionId) && isAdmin();
+      }
+    }
+
+    // Citizen Reports (strict owner/admin access; no PII leakage or cross-user scraping)
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow create: if isValidId(reportId) && isVerified() && isValidReport(incoming()) &&
+        incoming().reportId == reportId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(reportId) && isAdmin() && isValidReport(incoming()) &&
+        incoming().reportId == existing().reportId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['problemId', 'department', 'severity']);
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // Public civic gamification leaderboard (non-PII)
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if existing().points >= 0;
+      allow create: if isValidId(userId) && isVerified() && isOwner(userId) &&
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().points <= 50 &&
+        incoming().verifiedReports == 0 &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isVerified() && isValidLeaderboardEntry(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().verifiedReports == existing().verifiedReports &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'points', 'badge', 'updatedAt']) &&
+            incoming().points >= existing().points &&
+            incoming().points <= existing().points + 50
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+  }
+}

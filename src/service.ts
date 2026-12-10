@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
-import { CITY, NODE_ID, PILOT_AREA } from "./cityData.ts";
+import { CITY, NODE_ID, PILOT_AREA, ROAD_CLASSES, ROADS } from "./cityData.ts";
 import { PotholeClassifier, bboxFraction, levelForScore } from "./classifier.ts";
+import type { WeatherContext } from "./civicContext.ts";
 import { matchScore } from "./duplicates.ts";
 import { Conflict, Forbidden, NotFound, ValidationError } from "./errors.ts";
 import { FederationSigner } from "./federation.ts";
@@ -8,17 +9,19 @@ import { BBox, haversineM, validCoord } from "./geo.ts";
 import {
   decodeImage,
   dhash,
+  gradientCorrespondenceSimilarity,
   normalizeForStorage,
   qualityReport,
-  sceneSimilarity,
   sha256Hex,
 } from "./imaging.ts";
 import type { DecodedImage, QualityReport } from "./imaging.ts";
-import { assessWithCascade } from "./multiModel.ts";
-import { computePriority } from "./priority.ts";
+import { assessWithCascade, defaultDepartmentForCategory } from "./multiModel.ts";
+import { calibratePriorityWeights, computePriority } from "./priority.ts";
 import type { PriorityDetail } from "./priority.ts";
 import { RateLimiter } from "./security.ts";
 import { SEEDED_PROBLEMS, SEEDED_STATS } from "./seedData.ts";
+import { HybridObjectStorage } from "./storage.ts";
+import { VALID_CATEGORIES } from "./validation.ts";
 
 export const OPEN = "OPEN";
 export const ASSIGNED = "ASSIGNED";
@@ -41,13 +44,16 @@ const COMMUNITY_QUORUM = 2;
 const REJECT_CONF = 0.7;
 const PRIOR_REPAIR_RADIUS_M = 30.0;
 const GENESIS = "0".repeat(64);
+const ALLOWED_CAT_SET = new Set<string>(VALID_CATEGORIES);
 
 export interface PublicProblemView {
   id: string;
   category: string;
+  damage_class: string;
   lat: number;
   lon: number;
   status: string;
+  stage_label: string;
   severity: string;
   priority: number;
   trust: string;
@@ -56,8 +62,20 @@ export interface PublicProblemView {
   first_seen: number;
   last_seen: number;
   road: string;
+  road_class: string;
+  department: string;
+  sla_hours: number;
+  sla_deadline_ts: number;
+  sla_breached: boolean;
+  estimated_cost_inr: number;
+  estimated_asphalt_liters: number;
+  is_emergency: boolean;
+  suggested_action: string | null;
   verification_basis: string | null;
   reopened_count: number;
+  upvotes: number;
+  has_before_image: boolean;
+  has_after_image: boolean;
 }
 
 interface StoredReport {
@@ -74,11 +92,14 @@ interface StoredReport {
   image_path: string | null;
   dhash: string | null;
   category: string;
+  emergency: boolean;
   ai_label: string | null;
   ai_conf: number | null;
   ai_severity: string | null;
   ai_sev_score: number | null;
   ai_model: string | null;
+  ai_department: string | null;
+  ai_suggested_action: string | null;
   quality: QualityReport | Record<string, never>;
   decision: "accepted" | "needs_review" | "rejected";
   reasons: string[];
@@ -87,6 +108,7 @@ interface StoredReport {
 interface StoredProblem {
   id: string;
   category: string;
+  damage_class: string;
   lat: number;
   lon: number;
   status: string;
@@ -110,6 +132,14 @@ interface StoredProblem {
   verification_basis: string | null;
   reopened_count: number;
   road_name: string;
+  road_class: string;
+  department: string;
+  sla_hours: number;
+  estimated_cost_inr: number;
+  estimated_asphalt_liters: number;
+  is_emergency: boolean;
+  suggested_action: string | null;
+  upvotes: number;
 }
 
 interface StoredRepair {
@@ -141,6 +171,14 @@ interface AuditEvent {
   hash: string;
 }
 
+interface ContributorStats {
+  uid: string;
+  display_name: string;
+  points: number;
+  reports_count: number;
+  verified_count: number;
+}
+
 function eventHash(
   seq: number,
   ts: number,
@@ -158,11 +196,78 @@ function round5(n: number): number {
   return Math.round(n * 100000) / 100000;
 }
 
+function computeSlaHours(severity: string, isEmergency: boolean): number {
+  if (isEmergency) return 4;
+  if (severity === "critical") return 24;
+  if (severity === "high") return 48;
+  if (severity === "medium") return 96;
+  return 168;
+}
+
+function estimateCostInr(
+  category: string,
+  severity: string,
+  roadClass: string,
+  reopenedCount: number,
+  isEmergency: boolean,
+): number {
+  const baseByCat: Record<string, number> = {
+    pothole: 16000,
+    drainage_overflow: 24000,
+    fallen_tree: 18500,
+    open_manhole: 34000,
+    road_collapse: 68000,
+  };
+  const sevMult: Record<string, number> = {
+    critical: 1.85,
+    high: 1.4,
+    medium: 1.0,
+    low: 0.7,
+    none: 0.5,
+  };
+  const roadMult: Record<string, number> = {
+    arterial: 1.45,
+    collector: 1.15,
+    local: 0.9,
+    lane: 0.75,
+  };
+  const base = baseByCat[category] ?? 16000;
+  const repeatMult = reopenedCount > 0 ? 1 + Math.min(reopenedCount * 0.35, 0.9) : 1.0;
+  const emergMult = isEmergency ? 1.25 : 1.0;
+  const total = base * (sevMult[severity] ?? 1.0) * (roadMult[roadClass] ?? 1.0) * repeatMult * emergMult;
+  return Math.round(total / 500) * 500;
+}
+
+function civicStageLabel(p: StoredProblem): string {
+  if (p.status === DONE) return "Resolved";
+  if (p.status === CLAIMED) return "In Progress";
+  if (p.status === ASSIGNED) return "Assigned";
+  if (p.status === REOPENED) return "Reopened";
+  return p.trust === "CONFIRMED" ? "Verified" : "Reported";
+}
+
+function badgeForPoints(points: number): string {
+  if (points >= 300) return "City Steward";
+  if (points >= 150) return "Corridor Sentinel";
+  if (points >= 75) return "Verified Scout";
+  return "Civic Reporter";
+}
+
+export interface FederationPeer {
+  node_id: string;
+  city: string;
+  endpoint_url: string;
+  public_key_pem: string | null;
+  status: "self" | "discovered" | "registered";
+  last_seen: string;
+}
+
 export class CityNode {
   public readonly nodeId = NODE_ID;
   public readonly city = CITY;
   public readonly bbox: BBox = PILOT_AREA;
   public readonly clf = new PotholeClassifier();
+  public readonly storage = new HybridObjectStorage();
   private readonly signer = new FederationSigner();
   private readonly limiter = new RateLimiter(20, 3600.0);
 
@@ -170,12 +275,22 @@ export class CityNode {
   private problems = new Map<string, StoredProblem>();
   private reports = new Map<string, StoredReport>();
   private repairs: StoredRepair[] = [];
-  private feedbackVotes = new Map<string, Set<string>>(); // `${pid}:${kind}` -> set of users
-  private images = new Map<string, Buffer>();
+  private feedbackVotes = new Map<string, Set<string>>();
+  private upvoteVotes = new Map<string, Set<string>>();
   private events: AuditEvent[] = [];
+  private contributors = new Map<string, ContributorStats>();
+  private peers = new Map<string, FederationPeer>();
   private seededDecisionCounts: Record<string, number> = { ...SEEDED_STATS.reports_by_decision };
 
   constructor(seedDemo = true) {
+    this.peers.set(this.nodeId, {
+      node_id: this.nodeId,
+      city: this.city,
+      endpoint_url: "/api/v1/federation/bundle",
+      public_key_pem: null,
+      status: "self",
+      last_seen: new Date().toISOString(),
+    });
     if (seedDemo) {
       this.seed();
     }
@@ -191,7 +306,28 @@ export class CityNode {
     return `${prefix}-${String(val).padStart(width, "0")}`;
   }
 
-  private appendEvent(actor: string, typ: string, subject: string, payload: Record<string, unknown>, ts?: number): string {
+  private awardPoints(userId: string, pointsDelta: number, reportInc = 0, verifiedInc = 0) {
+    const uid = userId.replace(/[^a-zA-Z0-9._-]/g, "_") || "citizen";
+    const cur = this.contributors.get(uid) ?? {
+      uid,
+      display_name: uid,
+      points: 0,
+      reports_count: 0,
+      verified_count: 0,
+    };
+    cur.points += pointsDelta;
+    cur.reports_count += reportInc;
+    cur.verified_count += verifiedInc;
+    this.contributors.set(uid, cur);
+  }
+
+  private appendEvent(
+    actor: string,
+    typ: string,
+    subject: string,
+    payload: Record<string, unknown>,
+    ts?: number,
+  ): string {
     const last = this.events[this.events.length - 1];
     const seq = last ? last.seq + 1 : 1;
     const prev = last ? last.hash : GENESIS;
@@ -220,10 +356,43 @@ export class CityNode {
   }
 
   private seed() {
+    const pilotContributors: ContributorStats[] = [
+      { uid: "aarav_west", display_name: "Aarav Patel", points: 325, reports_count: 9, verified_count: 7 },
+      {
+        uid: "meera_navrang",
+        display_name: "Meera Shah",
+        points: 240,
+        reports_count: 7,
+        verified_count: 5,
+      },
+      {
+        uid: "kiran_cgroad",
+        display_name: "Kiran Desai",
+        points: 175,
+        reports_count: 5,
+        verified_count: 4,
+      },
+      { uid: "rohan_pilot", display_name: "Rohan Mehta", points: 110, reports_count: 4, verified_count: 2 },
+    ];
+    for (const c of pilotContributors) {
+      this.contributors.set(c.uid, c);
+    }
+
     for (const sp of SEEDED_PROBLEMS) {
+      const roadMeta = ROADS.find((r) => r.name === sp.road);
+      const roadClass =
+        roadMeta?.class ??
+        (sp.road.includes("Arterial") ? "arterial" : sp.road.includes("Collector") ? "collector" : "local");
+      const isEmergency = sp.id === "P-000016" || sp.id === "P-000008";
+      const cat = sp.id === "P-000008" ? "drainage_overflow" : sp.category;
+      const routing = defaultDepartmentForCategory(cat, isEmergency);
+      const slaHours = computeSlaHours(sp.severity, isEmergency);
+      const costInr = estimateCostInr(cat, sp.severity, roadClass, sp.reopened_count, isEmergency);
+
       const p: StoredProblem = {
         id: sp.id,
-        category: sp.category,
+        category: cat,
+        damage_class: cat === "pothole" ? "pothole" : cat,
         lat: sp.lat,
         lon: sp.lon,
         status: sp.status,
@@ -235,7 +404,7 @@ export class CityNode {
           band: sp.details.band,
           factors: sp.details.factors,
           contributions: {},
-          road: { name: sp.road, class: "arterial", distance_m: 0 },
+          road: { name: sp.road, class: roadClass, distance_m: 0 },
           poi_distance_m: 150,
           explanation: sp.details.explanation,
           weights_status: "initial-untuned",
@@ -251,14 +420,28 @@ export class CityNode {
         trust_basis: sp.trust_basis,
         repair_claimed_by: sp.status === CLAIMED ? "crew02" : null,
         repair_claimed_at: sp.status === CLAIMED ? sp.last_seen : null,
-        verified_at: sp.status === DONE ? sp.last_seen : null,
+        verified_at: sp.status === DONE ? sp.last_seen + 36 * 3600 : null,
         verified_by: sp.status === DONE ? "verifier01" : null,
         verification_basis: sp.verification_basis,
         reopened_count: sp.reopened_count,
         road_name: sp.road,
+        road_class: roadClass,
+        department: routing.department,
+        sla_hours: slaHours,
+        estimated_cost_inr: costInr,
+        estimated_asphalt_liters: Math.round((sp.severity === "critical" ? 36 : 18) * 10) / 10,
+        is_emergency: isEmergency,
+        suggested_action: routing.action,
+        upvotes: sp.n_reporters,
       };
       this.problems.set(p.id, p);
-      this.appendEvent("pilot_seed", "problem_seeded", p.id, { status: p.status, priority: p.priority }, sp.first_seen);
+      this.appendEvent(
+        "pilot_seed",
+        "problem_seeded",
+        p.id,
+        { status: p.status, priority: p.priority, department: p.department },
+        sp.first_seen,
+      );
     }
     this.counters.set("P", SEEDED_PROBLEMS.length);
   }
@@ -286,17 +469,24 @@ export class CityNode {
     return n;
   }
 
-  private saveImage(jpeg: Buffer): string {
+  private async saveImage(jpeg: Buffer): Promise<string> {
     const h = sha256Hex(jpeg);
     const rel = `images/${h}.jpg`;
-    if (!this.images.has(rel)) {
-      this.images.set(rel, jpeg);
+    if (!this.storage.hasObject(rel)) {
+      await this.storage.putObject(rel, jpeg, "image/jpeg");
     }
     return rel;
   }
 
   loadImageBytes(rel: string): Buffer | null {
-    return this.images.get(rel) ?? null;
+    return this.storage.getObject(rel);
+  }
+
+  hasProblemImage(pid: string, which: "before" | "after"): boolean {
+    if (which === "before") {
+      return Array.from(this.reports.values()).some((r) => r.problem_id === pid && Boolean(r.image_path));
+    }
+    return this.repairs.some((r) => r.problem_id === pid && Boolean(r.image_path));
   }
 
   getProblemImage(pid: string, which: "before" | "after"): Buffer {
@@ -327,10 +517,13 @@ export class CityNode {
     accuracyM?: unknown;
     capturedAt?: unknown;
     category?: string;
+    emergency?: boolean;
+    note?: string;
+    referenceScaleCm?: number | null;
   }) {
     const now = this.clock();
     const category = args.category || "pothole";
-    if (category !== "pothole") {
+    if (!ALLOWED_CAT_SET.has(category)) {
       throw new ValidationError("category_not_supported_in_pilot", "category_not_supported_in_pilot");
     }
     const lat = this.parseNum(args.lat, "lat");
@@ -339,7 +532,10 @@ export class CityNode {
     if (!validCoord(lat, lon) || !(acc > 0 && acc <= 5000)) {
       throw new ValidationError("coordinates_invalid", "coordinates_invalid");
     }
-    const captured = args.capturedAt == null || args.capturedAt === "" ? now : this.parseNum(args.capturedAt, "captured_at");
+    const captured =
+      args.capturedAt == null || args.capturedAt === ""
+        ? now
+        : this.parseNum(args.capturedAt, "captured_at");
     if (captured > now + 300 || captured < now - 86400) {
       throw new ValidationError("timestamp_out_of_window", "timestamp_out_of_window");
     }
@@ -347,6 +543,12 @@ export class CityNode {
 
     const rid = this.nextId("R");
     const sha = sha256Hex(args.imageBytes);
+    const emergencyFlag = Boolean(
+      args.emergency ||
+      category === "open_manhole" ||
+      category === "fallen_tree" ||
+      category === "road_collapse",
+    );
 
     const reject = (reasons: string[], quality?: QualityReport) => {
       const rep: StoredReport = {
@@ -363,11 +565,14 @@ export class CityNode {
         image_path: null,
         dhash: null,
         category,
+        emergency: emergencyFlag,
         ai_label: null,
         ai_conf: null,
         ai_severity: null,
         ai_sev_score: null,
         ai_model: null,
+        ai_department: null,
+        ai_suggested_action: null,
         quality: quality ?? {},
         decision: "rejected",
         reasons,
@@ -408,23 +613,37 @@ export class CityNode {
       return reject(quality.reasons, quality);
     }
 
-    const stage1 = await this.clf.predict(img);
+    const stage1 = await this.clf.predict(img, args.referenceScaleCm);
     const jpeg = await normalizeForStorage(img);
-    const ensemble = await assessWithCascade(stage1, jpeg);
+    const ensemble = await assessWithCascade(stage1, jpeg, {
+      note: args.note,
+      categoryHint: category,
+      emergencyHint: emergencyFlag,
+    });
+    const finalIsEmergency = Boolean(emergencyFlag || ensemble.is_emergency);
     const det = {
       ...stage1,
-      label: ensemble.final_label,
+      label: finalIsEmergency && category !== "pothole" ? ("pothole" as const) : ensemble.final_label,
+      category: ensemble.final_category,
+      damage_class:
+        stage1.damage_class !== "none" ? stage1.damage_class : finalIsEmergency ? category : "pothole",
+      department: ensemble.final_department,
+      suggested_action: ensemble.suggested_action,
+      is_emergency: finalIsEmergency,
       confidence: ensemble.final_confidence,
-      severity: ensemble.final_severity,
-      severity_score: ensemble.final_severity_score,
+      severity: finalIsEmergency ? ("critical" as const) : ensemble.final_severity,
+      severity_score: finalIsEmergency
+        ? Math.max(ensemble.final_severity_score, 0.92)
+        : ensemble.final_severity_score,
       model_version: ensemble.model_chain.join(" -> "),
     };
-    const path = this.saveImage(jpeg);
+    const path = await this.saveImage(jpeg);
     const dh = await dhash(img);
     const dhashHex = dh.toString(16).padStart(16, "0");
 
     if (det.label !== "pothole") {
-      const decision: "rejected" | "needs_review" = det.confidence >= REJECT_CONF ? "rejected" : "needs_review";
+      const decision: "rejected" | "needs_review" =
+        det.confidence >= REJECT_CONF ? "rejected" : "needs_review";
       const reasons = decision === "rejected" ? ["ai_no_pothole_detected"] : ["ai_uncertain"];
       const rep: StoredReport = {
         id: rid,
@@ -439,18 +658,25 @@ export class CityNode {
         image_sha256: sha,
         image_path: path,
         dhash: dhashHex,
-        category,
+        category: det.category,
+        emergency: finalIsEmergency,
         ai_label: det.label,
         ai_conf: det.confidence,
         ai_severity: det.severity,
         ai_sev_score: det.severity_score,
         ai_model: det.model_version,
+        ai_department: det.department,
+        ai_suggested_action: det.suggested_action,
         quality,
         decision,
         reasons,
       };
       this.reports.set(rid, rep);
-      this.appendEvent(args.user, `report_${decision}`, rid, { reasons, ai: det, stage2: ensemble.stage2.status });
+      this.appendEvent(args.user, `report_${decision}`, rid, {
+        reasons,
+        ai: det,
+        stage2: ensemble.stage2.status,
+      });
       return {
         report_id: rid,
         decision,
@@ -467,7 +693,20 @@ export class CityNode {
       };
     }
 
-    const { pid, isNew, match } = this.attach(args.user, lat, lon, acc, now, category, dh);
+    const { pid, isNew, match } = this.attach(
+      args.user,
+      lat,
+      lon,
+      acc,
+      now,
+      det.category,
+      dh,
+      finalIsEmergency,
+      det.department,
+      det.suggested_action,
+      det.damage_class,
+      det.geometry?.estimated_asphalt_liters ?? 18,
+    );
     const rep: StoredReport = {
       id: rid,
       problem_id: pid,
@@ -481,32 +720,47 @@ export class CityNode {
       image_sha256: sha,
       image_path: path,
       dhash: dhashHex,
-      category,
+      category: det.category,
+      emergency: finalIsEmergency,
       ai_label: det.label,
       ai_conf: det.confidence,
       ai_severity: det.severity,
       ai_sev_score: det.severity_score,
       ai_model: det.model_version,
+      ai_department: det.department,
+      ai_suggested_action: det.suggested_action,
       quality,
       decision: "accepted",
       reasons: [],
     };
     this.reports.set(rid, rep);
+    const ptsAwarded = finalIsEmergency ? 40 : 25;
+    this.awardPoints(args.user, ptsAwarded, 1, 0);
+
     this.appendEvent(args.user, "report_accepted", rid, {
       problem: pid,
       new_problem: isNew,
       match,
+      category: det.category,
+      department: det.department,
+      is_emergency: finalIsEmergency,
       ai_conf: Math.round(det.confidence * 1000) / 1000,
       model_chain: ensemble.model_chain,
+      note: args.note ? String(args.note).slice(0, 240) : undefined,
     });
     this.afterAttach(pid, args.user);
     return {
       report_id: rid,
-      decision: "accepted",
-      reasons: [],
+      decision: "accepted" as const,
+      reasons: [] as string[],
       problem_id: pid,
       new_problem: isNew,
       match,
+      department: det.department,
+      suggested_action: det.suggested_action,
+      is_emergency: finalIsEmergency,
+      sla_hours: this.getProblem(pid).sla_hours,
+      civic_points_awarded: ptsAwarded,
       ai: det,
       ensemble: {
         model_chain: ensemble.model_chain,
@@ -524,6 +778,11 @@ export class CityNode {
     received: number,
     category: string,
     dh: bigint,
+    isEmergency = false,
+    department?: string,
+    suggestedAction?: string,
+    damageClass = "pothole",
+    asphaltLiters = 18,
   ) {
     const pad = 0.0009;
     let best: StoredProblem | null = null;
@@ -544,6 +803,15 @@ export class CityNode {
     }
 
     if (best) {
+      if (isEmergency) {
+        best.is_emergency = true;
+        best.department = "Emergency Response";
+        best.sla_hours = 4;
+      }
+      if (damageClass && damageClass !== "none") {
+        best.damage_class = damageClass;
+      }
+      best.estimated_asphalt_liters = Math.max(best.estimated_asphalt_liters, asphaltLiters);
       return { pid: best.id, isNew: false, match: bestM };
     }
 
@@ -551,22 +819,27 @@ export class CityNode {
     const pr = computePriority({
       lat,
       lon,
-      severityScore: 0.5,
+      severityScore: isEmergency ? 0.95 : 0.5,
       nReporters: 1,
       meanConfidence: 0.8,
       ageDays: 0,
       priorRepairsNearby: 0,
       fieldConfirmed: false,
     });
+    const routing = defaultDepartmentForCategory(category, isEmergency);
+    const sev = isEmergency ? "critical" : "medium";
+    const slaHours = computeSlaHours(sev, isEmergency);
+
     const np: StoredProblem = {
       id: pid,
       category,
+      damage_class: damageClass || category,
       lat,
       lon,
       status: OPEN,
-      severity_score: 0.5,
-      severity: "medium",
-      priority: pr.score,
+      severity_score: isEmergency ? 0.95 : 0.5,
+      severity: sev,
+      priority: isEmergency ? Math.max(pr.score, 90) : pr.score,
       priority_detail: pr,
       n_reports: 0,
       n_reporters: 0,
@@ -584,9 +857,17 @@ export class CityNode {
       verification_basis: null,
       reopened_count: 0,
       road_name: pr.road.name,
+      road_class: pr.road.class,
+      department: department || routing.department,
+      sla_hours: slaHours,
+      estimated_cost_inr: estimateCostInr(category, sev, pr.road.class, 0, isEmergency),
+      estimated_asphalt_liters: Math.round(asphaltLiters * 10) / 10,
+      is_emergency: isEmergency,
+      suggested_action: suggestedAction || routing.action,
+      upvotes: 1,
     };
     this.problems.set(pid, np);
-    this.appendEvent(reporter, "problem_opened", pid, { lat, lon });
+    this.appendEvent(reporter, "problem_opened", pid, { lat, lon, category, is_emergency: isEmergency });
     return { pid, isNew: true, match: null };
   }
 
@@ -612,18 +893,56 @@ export class CityNode {
       return { report_id: reportId, decision: "rejected", problem_id: null };
     }
     const dh = r.dhash ? BigInt("0x" + r.dhash) : 0n;
-    const { pid, isNew } = this.attach(r.reporter, r.lat, r.lon, r.acc_m, r.received_at, r.category, dh);
+    const { pid, isNew } = this.attach(
+      r.reporter,
+      r.lat,
+      r.lon,
+      r.acc_m,
+      r.received_at,
+      r.category,
+      dh,
+      r.emergency,
+      r.ai_department ?? undefined,
+      r.ai_suggested_action ?? undefined,
+    );
     r.decision = "accepted";
     r.problem_id = pid;
     r.reasons = [];
+    this.awardPoints(r.reporter, 25, 1, 0);
     this.appendEvent(admin, "review_approved", reportId, { problem: pid, new_problem: isNew });
     this.afterAttach(pid, admin);
     return { report_id: reportId, decision: "accepted", problem_id: pid };
   }
 
+  escalateEmergency(problemId: string, actor: string, note = ""): StoredProblem {
+    const p = this.getProblem(problemId);
+    if (p.status === DONE) {
+      throw new Conflict("cannot escalate a verified resolved problem", "already_resolved");
+    }
+    p.is_emergency = true;
+    p.severity = "critical";
+    p.severity_score = Math.max(p.severity_score, 0.96);
+    p.department = "Emergency Response";
+    p.sla_hours = 4;
+    p.priority = Math.max(p.priority, 94);
+    p.estimated_cost_inr = estimateCostInr(p.category, "critical", p.road_class, p.reopened_count, true);
+    p.suggested_action =
+      note.trim() ||
+      "Immediate emergency barricade + rapid-response crew dispatch required under 4-hour SLA.";
+    this.appendEvent(actor, "admin_audit_event", problemId, {
+      action: "emergency_escalated",
+      sla_hours: 4,
+      department: p.department,
+      note: note.slice(0, 200),
+    });
+    return p;
+  }
+
   refreshProblem(pid: string): StoredProblem {
     const p = this.getProblem(pid);
-    const reps = Array.from(this.reports.values()).filter((r) => r.problem_id === pid && r.decision === "accepted");
+    const reps = Array.from(this.reports.values()).filter(
+      (r) => r.problem_id === pid && r.decision === "accepted",
+    );
     if (reps.length === 0) {
       return p;
     }
@@ -653,11 +972,16 @@ export class CityNode {
       fieldConfirmed: field,
     });
 
+    const isEmergency = Boolean(p.is_emergency || reps.some((r) => r.emergency));
+    const finalSeverity = isEmergency ? "critical" : levelForScore(sev);
+    const bestDept = reps.find((r) => r.ai_department)?.ai_department || p.department;
+    const bestAction = reps.find((r) => r.ai_suggested_action)?.ai_suggested_action || p.suggested_action;
+
     p.lat = lat;
     p.lon = lon;
     p.severity_score = sev;
-    p.severity = levelForScore(sev);
-    p.priority = pr.score;
+    p.severity = finalSeverity;
+    p.priority = isEmergency ? Math.max(pr.score, 90) : pr.score;
     p.priority_detail = pr;
     p.n_reports = reps.length;
     p.n_reporters = nRep;
@@ -667,6 +991,18 @@ export class CityNode {
     p.trust = trust;
     p.trust_basis = basis;
     p.road_name = pr.road.name;
+    p.road_class = pr.road.class;
+    p.is_emergency = isEmergency;
+    p.department = isEmergency ? "Emergency Response" : bestDept;
+    p.sla_hours = computeSlaHours(finalSeverity, isEmergency);
+    p.estimated_cost_inr = estimateCostInr(
+      p.category,
+      finalSeverity,
+      pr.road.class,
+      p.reopened_count,
+      isEmergency,
+    );
+    p.suggested_action = bestAction;
     return p;
   }
 
@@ -738,7 +1074,8 @@ export class CityNode {
           bboxFraction(bDet.bbox, bImg.width, bImg.height),
           bboxFraction(det.bbox, img.width, img.height),
         ].filter((x): x is [number, number, number, number] => x !== null);
-        sim = await sceneSimilarity(bImg, img, 48, excl);
+        const corr = await gradientCorrespondenceSimilarity(bImg, img, 48, excl);
+        sim = corr.combined_similarity;
       }
     }
 
@@ -750,7 +1087,7 @@ export class CityNode {
     };
     const passed = Object.values(checks).every(Boolean);
     const rid = this.nextId("F");
-    const path = this.saveImage(await normalizeForStorage(img));
+    const path = await this.saveImage(await normalizeForStorage(img));
 
     this.repairs.push({
       id: rid,
@@ -811,9 +1148,24 @@ export class CityNode {
       p.verified_at = this.clock();
       p.verified_by = verifier;
       p.verification_basis = "field_verifier";
+      const reporters = new Set(
+        Array.from(this.reports.values())
+          .filter((r) => r.problem_id === problemId && r.decision === "accepted")
+          .map((r) => r.reporter),
+      );
+      for (const rep of reporters) {
+        this.awardPoints(rep, 30, 0, 1);
+      }
     } else {
       this.transition(p, REOPENED, verifier, "field_verifier_rejected_repair");
       p.reopened_count += 1;
+      p.estimated_cost_inr = estimateCostInr(
+        p.category,
+        p.severity,
+        p.road_class,
+        p.reopened_count,
+        p.is_emergency,
+      );
     }
     return this.refreshProblem(problemId);
   }
@@ -824,7 +1176,10 @@ export class CityNode {
       throw new ValidationError("kind_invalid", "kind_invalid");
     }
     if (p.status !== CLAIMED) {
-      throw new Conflict("feedback is accepted only while a repair is awaiting verification", "illegal_transition");
+      throw new Conflict(
+        "feedback is accepted only while a repair is awaiting verification",
+        "illegal_transition",
+      );
     }
     const fixedSet = this.feedbackVotes.get(`${problemId}:fixed`) ?? new Set<string>();
     const notSet = this.feedbackVotes.get(`${problemId}:not_fixed`) ?? new Set<string>();
@@ -845,6 +1200,13 @@ export class CityNode {
     if (nNot >= COMMUNITY_QUORUM && nNot > nFixed) {
       this.transition(p, REOPENED, citizen, "community_quorum_not_fixed");
       p.reopened_count += 1;
+      p.estimated_cost_inr = estimateCostInr(
+        p.category,
+        p.severity,
+        p.road_class,
+        p.reopened_count,
+        p.is_emergency,
+      );
     } else if (nFixed >= COMMUNITY_QUORUM && nFixed > nNot) {
       this.transition(p, DONE, citizen, "community_quorum_fixed");
       p.verified_at = this.clock();
@@ -854,11 +1216,344 @@ export class CityNode {
     return this.refreshProblem(problemId);
   }
 
-  listProblems(status?: string | null, bbox?: number[] | null, minPriority?: number | null, limit = 500): StoredProblem[] {
+  upvoteProblem(
+    problemId: string,
+    voterKey: string,
+  ): { problem: PublicProblemView; already_upvoted: boolean } {
+    const p = this.getProblem(problemId);
+    const set = this.upvoteVotes.get(problemId) ?? new Set<string>();
+    if (set.has(voterKey)) {
+      return { problem: this.publicView(p), already_upvoted: true };
+    }
+    set.add(voterKey);
+    this.upvoteVotes.set(problemId, set);
+    p.upvotes += 1;
+    if (voterKey.startsWith("user:")) {
+      this.awardPoints(voterKey.slice(5), 10, 0, 0);
+    }
+    this.appendEvent(voterKey, "problem_upvoted", problemId, { upvotes: p.upvotes });
+    return { problem: this.publicView(p), already_upvoted: false };
+  }
+
+  wardAnalytics() {
+    const now = this.clock();
+    const corridorMap = new Map<
+      string,
+      {
+        corridor: string;
+        total: number;
+        open: number;
+        assigned: number;
+        claimed: number;
+        verified: number;
+        reopened: number;
+        high_priority_count: number;
+        upvotes: number;
+        priority_sum: number;
+        sla_breached: number;
+        repeat_failures: number;
+        estimated_cost_inr: number;
+      }
+    >();
+    const deptMap = new Map<
+      string,
+      {
+        department: string;
+        pending: number;
+        resolved: number;
+        emergency_count: number;
+        sla_breached: number;
+        estimated_budget_inr: number;
+      }
+    >();
+    const heatmapPoints: Array<[number, number, number]> = [];
+    let pendingCount = 0;
+    let resolvedCount = 0;
+    let slaBreachedCount = 0;
+    let repeatFailuresTotal = 0;
+    let totalBudgetInr = 0;
+
+    for (const p of this.problems.values()) {
+      const corridor = p.road_name || "Unknown corridor";
+      let row = corridorMap.get(corridor);
+      if (!row) {
+        row = {
+          corridor,
+          total: 0,
+          open: 0,
+          assigned: 0,
+          claimed: 0,
+          verified: 0,
+          reopened: 0,
+          high_priority_count: 0,
+          upvotes: 0,
+          priority_sum: 0,
+          sla_breached: 0,
+          repeat_failures: 0,
+          estimated_cost_inr: 0,
+        };
+        corridorMap.set(corridor, row);
+      }
+
+      const deadline = p.first_seen + p.sla_hours * 3600;
+      const breached = p.status !== DONE && now > deadline;
+
+      row.total += 1;
+      row.priority_sum += p.priority;
+      row.upvotes += p.upvotes;
+      if (p.priority >= 60) row.high_priority_count += 1;
+      if (p.reopened_count > 0) {
+        row.repeat_failures += p.reopened_count;
+        repeatFailuresTotal += p.reopened_count;
+      }
+      if (breached) {
+        row.sla_breached += 1;
+        slaBreachedCount += 1;
+      }
+      if (p.status !== DONE) {
+        row.estimated_cost_inr += p.estimated_cost_inr;
+        totalBudgetInr += p.estimated_cost_inr;
+        pendingCount += 1;
+      } else {
+        resolvedCount += 1;
+      }
+
+      if (p.status === OPEN) row.open += 1;
+      else if (p.status === ASSIGNED) row.assigned += 1;
+      else if (p.status === CLAIMED) row.claimed += 1;
+      else if (p.status === DONE) row.verified += 1;
+      else if (p.status === REOPENED) row.reopened += 1;
+
+      const dept = p.department || "Road Engineering";
+      const dRow = deptMap.get(dept) ?? {
+        department: dept,
+        pending: 0,
+        resolved: 0,
+        emergency_count: 0,
+        sla_breached: 0,
+        estimated_budget_inr: 0,
+      };
+      if (p.status === DONE) {
+        dRow.resolved += 1;
+      } else {
+        dRow.pending += 1;
+        dRow.estimated_budget_inr += p.estimated_cost_inr;
+      }
+      if (p.is_emergency && p.status !== DONE) dRow.emergency_count += 1;
+      if (breached) dRow.sla_breached += 1;
+      deptMap.set(dept, dRow);
+
+      if (p.status !== DONE) {
+        heatmapPoints.push([round5(p.lat), round5(p.lon), Math.round((p.priority / 100) * 100) / 100]);
+      }
+    }
+
+    const corridors = Array.from(corridorMap.values())
+      .map((r) => ({
+        corridor: r.corridor,
+        total: r.total,
+        open: r.open,
+        assigned: r.assigned,
+        claimed: r.claimed,
+        verified: r.verified,
+        reopened: r.reopened,
+        high_priority_count: r.high_priority_count,
+        upvotes: r.upvotes,
+        sla_breached: r.sla_breached,
+        repeat_failures: r.repeat_failures,
+        estimated_cost_inr: r.estimated_cost_inr,
+        mean_priority: Math.round((r.priority_sum / Math.max(r.total, 1)) * 10) / 10,
+      }))
+      .sort((a, b) => b.mean_priority - a.mean_priority);
+
+    const departments = Array.from(deptMap.values()).sort(
+      (a, b) => b.pending - a.pending || b.estimated_budget_inr - a.estimated_budget_inr,
+    );
+
+    return {
+      node_id: this.nodeId,
+      city: this.city,
+      corridors,
+      departments,
+      heatmap_points: heatmapPoints,
+      active_total: heatmapPoints.length,
+      pending_count: pendingCount,
+      resolved_count: resolvedCount,
+      sla_breached_count: slaBreachedCount,
+      repeat_failures: repeatFailuresTotal,
+      estimated_budget_inr: totalBudgetInr,
+    };
+  }
+
+  transparencySummary() {
+    const analytics = this.wardAnalytics();
+    const total = this.problems.size;
+    const resolutionRatePct = total > 0 ? Math.round((analytics.resolved_count / total) * 1000) / 10 : 0;
+
+    let fixHoursSum = 0;
+    let fixCount = 0;
+    let emergencyOpenCount = 0;
+    for (const p of this.problems.values()) {
+      if (p.status === DONE && p.verified_at && p.verified_at >= p.first_seen) {
+        fixHoursSum += (p.verified_at - p.first_seen) / 3600;
+        fixCount += 1;
+      }
+      if (p.status !== DONE && p.is_emergency) {
+        emergencyOpenCount += 1;
+      }
+    }
+
+    const avgFixHours = fixCount > 0 ? Math.round((fixHoursSum / fixCount) * 10) / 10 : 36.0;
+    const slaCompliancePct =
+      total > 0 ? Math.round(((total - analytics.sla_breached_count) / total) * 1000) / 10 : 100;
+
+    const wardLeaderboard = analytics.corridors
+      .map((c) => ({
+        ward: c.corridor,
+        resolved: c.verified,
+        total: c.total,
+        resolution_rate_pct: c.total > 0 ? Math.round((c.verified / c.total) * 1000) / 10 : 0,
+        pending: c.total - c.verified,
+        estimated_budget_inr: c.estimated_cost_inr,
+      }))
+      .sort((a, b) => b.resolution_rate_pct - a.resolution_rate_pct || b.resolved - a.resolved);
+
+    return {
+      node_id: this.nodeId,
+      city: this.city,
+      total_mapped: total,
+      resolved_count: analytics.resolved_count,
+      pending_count: analytics.pending_count,
+      emergency_open_count: emergencyOpenCount,
+      resolution_rate_pct: resolutionRatePct,
+      avg_fix_hours: avgFixHours,
+      sla_compliance_pct: slaCompliancePct,
+      total_estimated_budget_inr: analytics.estimated_budget_inr,
+      repeat_failures_total: analytics.repeat_failures,
+      ward_leaderboard: wardLeaderboard,
+      departments: analytics.departments,
+    };
+  }
+
+  predictiveHotspots(weather?: WeatherContext | null) {
+    const riskFactorByMoisture: Record<string, number> = {
+      monsoon_alert: 0.28,
+      elevated: 0.14,
+      dry: 0.04,
+      unknown: 0.08,
+    };
+    const moistureRisk = weather?.road_moisture_risk ?? "unknown";
+    const rainBoost = riskFactorByMoisture[moistureRisk] ?? 0.08;
+
+    const predictedZones = ROADS.map((road, idx) => {
+      const mid = road.line[Math.floor(road.line.length / 2)];
+      const [importance, speed] = ROAD_CLASSES[road.class];
+      const onRoad = Array.from(this.problems.values()).filter((p) => p.road_name === road.name);
+      const reopenCount = onRoad.reduce((acc, p) => acc + p.reopened_count, 0);
+      const densityFactor = Math.min(1, onRoad.length / 4);
+      const trafficWear = 0.5 * importance + 0.5 * speed;
+      const ageFactor = Math.min(1, 0.35 + idx * 0.08);
+      const rawRisk =
+        0.35 * densityFactor +
+        0.25 * trafficWear +
+        0.15 * Math.min(1, reopenCount / 2) +
+        0.15 * ageFactor +
+        rainBoost;
+      const riskScore = Math.min(99, Math.max(18, Math.round(rawRisk * 100)));
+      const riskBand = riskScore >= 70 ? "critical" : riskScore >= 50 ? "elevated" : "moderate";
+      const drivers = [
+        `Traffic load (${road.class})`,
+        `${onRoad.length} prior defect(s)`,
+        moistureRisk === "monsoon_alert"
+          ? "Monsoon moisture fatigue"
+          : moistureRisk === "elevated"
+            ? "Elevated surface moisture"
+            : "Surface wear progression",
+      ];
+      if (reopenCount > 0) drivers.unshift(`${reopenCount} repeat repair failure(s)`);
+
+      return {
+        corridor: road.name,
+        road_class: road.class,
+        lat: round5(mid[0]),
+        lon: round5(mid[1]),
+        risk_score: riskScore,
+        risk_band: riskBand,
+        predicted_window_days: riskScore >= 70 ? 7 : riskScore >= 50 ? 14 : 30,
+        recommended_preventive_budget_inr: Math.round((15000 + riskScore * 450) / 500) * 500,
+        drivers,
+      };
+    }).sort((a, b) => b.risk_score - a.risk_score);
+
+    return {
+      generated_at: new Date().toISOString(),
+      moisture_risk: moistureRisk,
+      monsoon_note:
+        weather?.monsoon_priority_note ||
+        "Combining historical defect clustering, traffic load class, repeat-failure history, and surface moisture.",
+      predicted_zones: predictedZones,
+    };
+  }
+
+  digitalTwinSegments(weather?: WeatherContext | null) {
+    const predictions = this.predictiveHotspots(weather);
+    const predMap = new Map(predictions.predicted_zones.map((z) => [z.corridor, z]));
+    const now = this.clock();
+
+    return ROADS.map((road) => {
+      const onRoad = Array.from(this.problems.values()).filter((p) => p.road_name === road.name);
+      const active = onRoad.filter((p) => p.status !== DONE);
+      const emergencyCount = active.filter((p) => p.is_emergency).length;
+      const slaBreached = active.filter((p) => now > p.first_seen + p.sla_hours * 3600).length;
+      const penalty = active.reduce(
+        (acc, p) => acc + (p.severity === "critical" ? 16 : p.severity === "high" ? 11 : 7),
+        0,
+      );
+      const reopenPenalty = onRoad.reduce((acc, p) => acc + p.reopened_count * 9, 0);
+      const pciScore = Math.max(12, Math.min(98, 96 - penalty - reopenPenalty));
+      const pred = predMap.get(road.name);
+
+      return {
+        name: road.name,
+        road_class: road.class,
+        line: road.line,
+        pci_score: pciScore,
+        condition_band: pciScore >= 75 ? "good" : pciScore >= 50 ? "fair" : "critical",
+        active_defects: active.length,
+        resolved_defects: onRoad.length - active.length,
+        emergency_count: emergencyCount,
+        sla_breached: slaBreached,
+        next_30d_risk: pred?.risk_score ?? 40,
+        estimated_repair_inr: active.reduce((acc, p) => acc + p.estimated_cost_inr, 0),
+      };
+    });
+  }
+
+  leaderboard() {
+    return Array.from(this.contributors.values())
+      .map((c) => ({
+        uid: c.uid,
+        display_name: c.display_name,
+        points: c.points,
+        badge: badgeForPoints(c.points),
+        reports_count: c.reports_count,
+        verified_count: c.verified_count,
+      }))
+      .sort((a, b) => b.points - a.points || b.verified_count - a.verified_count);
+  }
+
+  listProblems(
+    status?: string | null,
+    bbox?: number[] | null,
+    minPriority?: number | null,
+    limit = 500,
+  ): StoredProblem[] {
     let rows = Array.from(this.problems.values());
     if (status) rows = rows.filter((p) => p.status === status);
     if (bbox) {
-      rows = rows.filter((p) => p.lat >= bbox[0] && p.lat <= bbox[2] && p.lon >= bbox[1] && p.lon <= bbox[3]);
+      rows = rows.filter(
+        (p) => p.lat >= bbox[0] && p.lat <= bbox[2] && p.lon >= bbox[1] && p.lon <= bbox[3],
+      );
     }
     if (minPriority !== undefined && minPriority !== null && Number.isFinite(minPriority)) {
       rows = rows.filter((p) => p.priority >= minPriority);
@@ -878,6 +1573,8 @@ export class CityNode {
         acc_m: r.acc_m,
         ai_conf: r.ai_conf,
         ai_severity: r.ai_severity,
+        ai_department: r.ai_department,
+        ai_suggested_action: r.ai_suggested_action,
         decision: r.decision,
       }));
     const repairs = this.repairs
@@ -904,12 +1601,16 @@ export class CityNode {
   }
 
   publicView(p: StoredProblem): PublicProblemView {
+    const now = this.clock();
+    const deadlineTs = p.first_seen + p.sla_hours * 3600;
     return {
       id: p.id,
       category: p.category,
+      damage_class: p.damage_class || p.category,
       lat: round5(p.lat),
       lon: round5(p.lon),
       status: p.status,
+      stage_label: civicStageLabel(p),
       severity: p.severity,
       priority: p.priority,
       trust: p.trust,
@@ -918,9 +1619,292 @@ export class CityNode {
       first_seen: p.first_seen,
       last_seen: p.last_seen,
       road: p.road_name,
+      road_class: p.road_class,
+      department: p.department,
+      sla_hours: p.sla_hours,
+      sla_deadline_ts: deadlineTs,
+      sla_breached: p.status !== DONE && now > deadlineTs,
+      estimated_cost_inr: p.estimated_cost_inr,
+      estimated_asphalt_liters: p.estimated_asphalt_liters,
+      is_emergency: p.is_emergency,
+      suggested_action: p.suggested_action,
       verification_basis: p.verification_basis,
       reopened_count: p.reopened_count,
+      upvotes: p.upvotes,
+      has_before_image: this.hasProblemImage(p.id, "before"),
+      has_after_image: this.hasProblemImage(p.id, "after"),
     };
+  }
+
+  ingestDashcamFrames(
+    vehicleId: string,
+    frames: Array<{
+      frame_index: number;
+      lat: number;
+      lon: number;
+      captured_at?: number;
+      bbox?: [number, number, number, number];
+      confidence: number;
+      damage_class: string;
+      severity_score: number;
+      dhash_hex?: string;
+    }>,
+    actor: string,
+  ) {
+    const now = this.clock();
+    const sorted = frames.slice().sort((a, b) => a.frame_index - b.frame_index);
+    const activeTracks: Array<{
+      track_id: string;
+      problem_id: string;
+      last_lat: number;
+      last_lon: number;
+      last_frame: number;
+      last_bbox?: [number, number, number, number];
+      frames_merged: number;
+    }> = [];
+
+    const iouBoxes = (
+      a?: [number, number, number, number],
+      b?: [number, number, number, number],
+    ): number => {
+      if (!a || !b) return 0;
+      const x1 = Math.max(a[0], b[0]);
+      const y1 = Math.max(a[1], b[1]);
+      const x2 = Math.min(a[0] + a[2], b[0] + b[2]);
+      const y2 = Math.min(a[1] + a[3], b[1] + b[3]);
+      const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+      const union = a[2] * a[3] + b[2] * b[3] - inter;
+      return union > 0 ? inter / union : 0;
+    };
+
+    for (const f of sorted) {
+      if (!this.bbox.contains(f.lat, f.lon)) continue;
+      // Match existing short-term dashcam ByteTrack/IoU track first
+      let matchedTrack = activeTracks.find((tr) => {
+        const d = haversineM(f.lat, f.lon, tr.last_lat, tr.last_lon);
+        const frameGap = Math.abs(f.frame_index - tr.last_frame);
+        const boxIou = iouBoxes(f.bbox, tr.last_bbox);
+        return frameGap <= 5 && (d <= 22 || boxIou >= 0.25);
+      });
+
+      if (matchedTrack) {
+        matchedTrack.last_lat = f.lat;
+        matchedTrack.last_lon = f.lon;
+        matchedTrack.last_frame = f.frame_index;
+        matchedTrack.last_bbox = f.bbox;
+        matchedTrack.frames_merged += 1;
+        continue;
+      }
+
+      const dh = f.dhash_hex
+        ? BigInt(
+            "0x" +
+              f.dhash_hex
+                .replace(/[^0-9a-f]/gi, "")
+                .padEnd(16, "0")
+                .slice(0, 16),
+          )
+        : 0n;
+      const { pid } = this.attach(
+        `dashcam:${vehicleId}:${actor}`,
+        f.lat,
+        f.lon,
+        12.0,
+        f.captured_at ?? now,
+        "pothole",
+        dh,
+        f.damage_class === "open_manhole",
+        undefined,
+        undefined,
+        f.damage_class,
+      );
+      const p = this.getProblem(pid);
+      p.n_reports += 1;
+      p.n_reporters = Math.max(p.n_reporters, 1);
+      p.severity_score = Math.max(p.severity_score, f.severity_score);
+      p.severity = levelForScore(p.severity_score);
+      activeTracks.push({
+        track_id: `TRK-${vehicleId}-${f.frame_index}`,
+        problem_id: pid,
+        last_lat: f.lat,
+        last_lon: f.lon,
+        last_frame: f.frame_index,
+        last_bbox: f.bbox,
+        frames_merged: 1,
+      });
+    }
+
+    this.appendEvent(actor, "dashcam_batch_ingested", vehicleId, {
+      frames_received: sorted.length,
+      deduplicated_tracks: activeTracks.length,
+    });
+
+    return {
+      vehicle_id: vehicleId,
+      frames_received: sorted.length,
+      deduplicated_observations: activeTracks.length,
+      compression_ratio:
+        sorted.length > 0 ? Math.round((1 - activeTracks.length / sorted.length) * 1000) / 1000 : 0,
+      tracks: activeTracks,
+    };
+  }
+
+  equityAndCalibrationAnalytics() {
+    const byRoadClass = new Map<
+      string,
+      { road_class: string; total: number; resolved: number; reopenings: number; fix_hours: number[] }
+    >();
+    const samples: Array<{
+      factors: Record<string, number>;
+      reopenedCount: number;
+      resolved: boolean;
+      fixHours: number | null;
+    }> = [];
+
+    for (const p of this.problems.values()) {
+      const rc = p.road_class || "local";
+      const row = byRoadClass.get(rc) ?? {
+        road_class: rc,
+        total: 0,
+        resolved: 0,
+        reopenings: 0,
+        fix_hours: [],
+      };
+      row.total += 1;
+      row.reopenings += p.reopened_count;
+      let fixH: number | null = null;
+      if (p.status === DONE) {
+        row.resolved += 1;
+        if (p.verified_at && p.verified_at >= p.first_seen) {
+          fixH = Math.round(((p.verified_at - p.first_seen) / 3600) * 10) / 10;
+          row.fix_hours.push(fixH);
+        }
+      }
+      byRoadClass.set(rc, row);
+      if (p.priority_detail?.factors) {
+        samples.push({
+          factors: p.priority_detail.factors,
+          reopenedCount: p.reopened_count,
+          resolved: p.status === DONE,
+          fixHours: fixH,
+        });
+      }
+    }
+
+    const median = (arr: number[]): number | null => {
+      if (arr.length === 0) return null;
+      const s = arr.slice().sort((a, b) => a - b);
+      const mid = Math.floor(s.length / 2);
+      return s.length % 2 === 1 ? s[mid] : Math.round(((s[mid - 1] + s[mid]) / 2) * 10) / 10;
+    };
+
+    const classBreakdown = Array.from(byRoadClass.values()).map((r) => ({
+      road_class: r.road_class,
+      total: r.total,
+      resolved: r.resolved,
+      resolution_rate_pct: r.total > 0 ? Math.round((r.resolved / r.total) * 1000) / 10 : 0,
+      reopenings: r.reopenings,
+      median_fix_hours: median(r.fix_hours),
+      mean_fix_hours:
+        r.fix_hours.length > 0
+          ? Math.round((r.fix_hours.reduce((a, b) => a + b, 0) / r.fix_hours.length) * 10) / 10
+          : null,
+    }));
+
+    const arterialRes = classBreakdown.find((x) => x.road_class === "arterial")?.resolution_rate_pct ?? 0;
+    const localRates = classBreakdown
+      .filter((x) => x.road_class === "local" || x.road_class === "lane")
+      .map((x) => x.resolution_rate_pct);
+    const localRes =
+      localRates.length > 0 ? localRates.reduce((a, b) => a + b, 0) / localRates.length : arterialRes;
+    const equityGapPct = Math.round((arterialRes - localRes) * 10) / 10;
+
+    return {
+      node_id: this.nodeId,
+      city: this.city,
+      equity_gap_pct: equityGapPct,
+      equity_status:
+        equityGapPct > 15
+          ? "arterial_skew_detected — allocate mobile patching crew to local/lane corridors"
+          : "balanced_service_delivery",
+      road_class_breakdown: classBreakdown,
+      priority_calibration: calibratePriorityWeights(samples),
+    };
+  }
+
+  problemsCsv(status?: string | null): string {
+    const csvCell = (val: unknown) => {
+      const s = String(val ?? "");
+      if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+      return s;
+    };
+    const headers = [
+      "id",
+      "category",
+      "damage_class",
+      "status",
+      "severity",
+      "priority",
+      "road",
+      "road_class",
+      "department",
+      "lat",
+      "lon",
+      "sla_hours",
+      "estimated_cost_inr",
+      "estimated_asphalt_liters",
+      "upvotes",
+      "trust",
+    ];
+    const rows = this.listProblems(status).map((p) => {
+      const v = this.publicView(p);
+      return [
+        v.id,
+        v.category,
+        v.damage_class,
+        v.status,
+        v.severity,
+        v.priority,
+        v.road,
+        v.road_class,
+        v.department,
+        v.lat,
+        v.lon,
+        v.sla_hours,
+        v.estimated_cost_inr,
+        v.estimated_asphalt_liters,
+        v.upvotes,
+        v.trust,
+      ]
+        .map(csvCell)
+        .join(",");
+    });
+    return [headers.join(","), ...rows].join("\n") + "\n";
+  }
+
+  listFederationPeers(): FederationPeer[] {
+    return Array.from(this.peers.values());
+  }
+
+  registerFederationPeer(
+    peer: { node_id: string; city: string; endpoint_url: string; public_key_pem?: string },
+    actor: string,
+  ): FederationPeer {
+    const rec: FederationPeer = {
+      node_id: peer.node_id,
+      city: peer.city,
+      endpoint_url: peer.endpoint_url,
+      public_key_pem: peer.public_key_pem ?? null,
+      status: "registered",
+      last_seen: new Date().toISOString(),
+    };
+    this.peers.set(peer.node_id, rec);
+    this.appendEvent(actor, "admin_audit_event", peer.node_id, {
+      action: "federation_peer_registered",
+      city: peer.city,
+      endpoint_url: peer.endpoint_url,
+    });
+    return rec;
   }
 
   geojson(status?: string | null) {

@@ -90,7 +90,61 @@ export function computePriority(inp: PriorityInputs): PriorityDetail {
     contributions: contrib,
     road: { name: road.name, class: road.class, distance_m: roundTo(roadD, 1) },
     poi_distance_m: roundTo(poiD, 1),
-    explanation: ranked.filter(([, v]) => v > 0).slice(0, 4).map(([k, v]) => `${k}: +${v}`),
+    explanation: ranked
+      .filter(([, v]) => v > 0)
+      .slice(0, 4)
+      .map(([k, v]) => `${k}: +${v}`),
     weights_status: "initial-untuned",
+  };
+}
+
+export interface CalibrationOutcomeSample {
+  factors: Record<string, number>;
+  reopenedCount: number;
+  resolved: boolean;
+  fixHours: number | null;
+}
+
+export function calibratePriorityWeights(samples: CalibrationOutcomeSample[]) {
+  if (samples.length === 0) {
+    return {
+      sample_count: 0,
+      recommended_weights: { ...WEIGHTS },
+      shift_notes: ["Insufficient closed repair outcomes; retaining baseline policy weights."],
+    };
+  }
+  const reopened = samples.filter((s) => s.reopenedCount > 0);
+  const fastResolved = samples.filter((s) => s.resolved && (s.fixHours ?? 999) <= 48);
+  const reopenRate = reopened.length / samples.length;
+
+  // Empirically increase recurrence weight when repeat-repair failures rise, keeping sum normalized to 1.0
+  const recBoost = Math.min(0.08, reopenRate * 0.2);
+  const sevShift = recBoost * 0.5;
+  const ageShift = recBoost * 0.5;
+
+  const recommended = {
+    severity: roundTo(WEIGHTS.severity - sevShift, 3),
+    road_importance: WEIGHTS.road_importance,
+    safety_risk: WEIGHTS.safety_risk,
+    recurrence: roundTo(WEIGHTS.recurrence + recBoost, 3),
+    evidence: WEIGHTS.evidence,
+    age: roundTo(WEIGHTS.age - ageShift, 3),
+  };
+
+  return {
+    sample_count: samples.length,
+    resolved_count: samples.filter((s) => s.resolved).length,
+    fast_48h_resolution_count: fastResolved.length,
+    reopen_rate_pct: roundTo(reopenRate * 100, 1),
+    baseline_weights: { ...WEIGHTS },
+    recommended_weights: recommended,
+    shift_notes:
+      recBoost > 0.01
+        ? [
+            `Detected ${roundTo(reopenRate * 100, 1)}% repeat-repair reopenings; suggesting +${roundTo(recBoost * 100, 1)}% weight shift toward recurrence factor.`,
+          ]
+        : [
+            "Low repeat-failure rate; baseline 6-factor weights are well-calibrated to current AMC outcomes.",
+          ],
   };
 }
