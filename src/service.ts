@@ -3,6 +3,7 @@ import { CITY, NODE_ID, PILOT_AREA } from "./cityData.ts";
 import { PotholeClassifier, bboxFraction, levelForScore } from "./classifier.ts";
 import { matchScore } from "./duplicates.ts";
 import { Conflict, Forbidden, NotFound, ValidationError } from "./errors.ts";
+import { FederationSigner } from "./federation.ts";
 import { BBox, haversineM, validCoord } from "./geo.ts";
 import {
   decodeImage,
@@ -13,6 +14,7 @@ import {
   sha256Hex,
 } from "./imaging.ts";
 import type { DecodedImage, QualityReport } from "./imaging.ts";
+import { assessWithCascade } from "./multiModel.ts";
 import { computePriority } from "./priority.ts";
 import type { PriorityDetail } from "./priority.ts";
 import { RateLimiter } from "./security.ts";
@@ -161,6 +163,7 @@ export class CityNode {
   public readonly city = CITY;
   public readonly bbox: BBox = PILOT_AREA;
   public readonly clf = new PotholeClassifier();
+  private readonly signer = new FederationSigner();
   private readonly limiter = new RateLimiter(20, 3600.0);
 
   private counters = new Map<string, number>();
@@ -405,8 +408,17 @@ export class CityNode {
       return reject(quality.reasons, quality);
     }
 
-    const det = await this.clf.predict(img);
+    const stage1 = await this.clf.predict(img);
     const jpeg = await normalizeForStorage(img);
+    const ensemble = await assessWithCascade(stage1, jpeg);
+    const det = {
+      ...stage1,
+      label: ensemble.final_label,
+      confidence: ensemble.final_confidence,
+      severity: ensemble.final_severity,
+      severity_score: ensemble.final_severity_score,
+      model_version: ensemble.model_chain.join(" -> "),
+    };
     const path = this.saveImage(jpeg);
     const dh = await dhash(img);
     const dhashHex = dh.toString(16).padStart(16, "0");
@@ -438,7 +450,7 @@ export class CityNode {
         reasons,
       };
       this.reports.set(rid, rep);
-      this.appendEvent(args.user, `report_${decision}`, rid, { reasons, ai: det });
+      this.appendEvent(args.user, `report_${decision}`, rid, { reasons, ai: det, stage2: ensemble.stage2.status });
       return {
         report_id: rid,
         decision,
@@ -447,6 +459,10 @@ export class CityNode {
         new_problem: false,
         match: null,
         ai: det,
+        ensemble: {
+          model_chain: ensemble.model_chain,
+          stage2: ensemble.stage2,
+        },
         quality,
       };
     }
@@ -481,6 +497,7 @@ export class CityNode {
       new_problem: isNew,
       match,
       ai_conf: Math.round(det.confidence * 1000) / 1000,
+      model_chain: ensemble.model_chain,
     });
     this.afterAttach(pid, args.user);
     return {
@@ -491,6 +508,10 @@ export class CityNode {
       new_problem: isNew,
       match,
       ai: det,
+      ensemble: {
+        model_chain: ensemble.model_chain,
+        stage2: ensemble.stage2,
+      },
       quality,
     };
   }
@@ -933,5 +954,19 @@ export class CityNode {
       problems_total: this.problems.size,
       audit: this.verifyChain(),
     };
+  }
+
+  exportSignedBundle(status?: string | null) {
+    const chain = this.verifyChain();
+    const problems = this.listProblems(status).map((p) => this.publicView(p));
+    return this.signer.signBundle({
+      schema: "icos.federation.v1",
+      node_id: this.nodeId,
+      city: this.city,
+      exported_at: new Date().toISOString(),
+      audit_head: chain.head,
+      audit_length: chain.length,
+      problems,
+    });
   }
 }

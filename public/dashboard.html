@@ -4,182 +4,1196 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Infinity City OS — Cloud Dynasty</title>
-<meta name="description" content="Open-source civic infrastructure intelligence: citizen photo + GPS, AI check, duplicate grouping, explainable priority, repair tracking, and independent verification.">
+<meta name="description" content="Open-source civic infrastructure intelligence: live geospatial map, multi-model triage, duplicate grouping, explainable priority, repair tracking, and independent verification.">
 <meta property="og:title" content="Infinity City OS — Cloud Dynasty">
-<meta property="og:description" content="Open-source civic infrastructure intelligence: citizen photo + GPS, AI check, duplicate grouping, explainable priority, repair tracking, and independent verification.">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,400&family=IBM+Plex+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&family=Manrope:wght@300;400;500;600&family=Space+Grotesk:wght@400;500&display=swap" rel="stylesheet">
+<meta property="og:description" content="Open-source civic infrastructure intelligence: live geospatial map, multi-model triage, duplicate grouping, explainable priority, repair tracking, and independent verification.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="/static/tokens.css">
 <style>
-  .hero { padding-top: 110px; }
-  .hero p.lead { max-width: 640px; font-size: 18px; color: var(--cd-muted); margin: 26px 0 34px; }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 18px; margin-top: 64px; }
-  .stat { padding: 26px 26px 22px; }
-  .stat .label { display: block; margin-top: 10px; }
-  .mapgrid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 22px; }
-  @media (max-width: 980px) { .mapgrid { grid-template-columns: 1fr; } }
-  #map { width: 100%; height: auto; display: block; border-radius: var(--cd-radius); background: #050914; }
-  .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 14px 4px 0; }
-  .legend span { display: inline-flex; align-items: center; gap: 8px; }
-  .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
-  .detail { padding: 26px; min-height: 280px; }
-  .detail h3 { font-family: var(--cd-heading); font-weight: 400; font-size: 34px; margin: 6px 0 10px; color: var(--cd-ivory); }
-  .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; font-size: 14px; margin-top: 14px; }
-  .kv dt { color: var(--cd-muted); } .kv dd { margin: 0; color: var(--cd-silver); }
-  .bar { height: 5px; border-radius: 4px; background: #252F3D; margin-top: 4px; overflow: hidden; }
-  .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--cd-blue), var(--cd-gold)); }
-  .marker { cursor: pointer; transition: transform 300ms ease; transform-box: fill-box; transform-origin: center; }
-  .marker:hover, .marker:focus-visible { transform: scale(1.25); outline: none; }
-  .note { font-size: 12px; color: var(--cd-muted); margin-top: 22px; }
-  .light .note { color: #55627a; }
-  .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; margin-top: 30px; }
-  .light .card { padding: 24px; }
-  .light .card:hover { transform: translateY(-2px); border-color: #b9b5a6; }
+  .hero { padding-top: 40px; }
+  .hero-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.9fr);
+    gap: 28px;
+    align-items: end;
+  }
+  .hero-lead {
+    color: var(--cd-muted);
+    max-width: 58ch;
+    margin: 14px 0 0;
+  }
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-top: 28px;
+    border-top: 1px solid var(--cd-border);
+    border-bottom: 1px solid var(--cd-border);
+  }
+  .kpi-cell {
+    padding: 18px 18px 18px 0;
+  }
+  .kpi-cell + .kpi-cell {
+    padding-left: 20px;
+    border-left: 1px solid var(--cd-border);
+  }
+  .kpi-label {
+    font-size: 12px;
+    color: var(--cd-muted);
+    margin-top: 6px;
+  }
+
+  /* Live context bar above geospatial console */
+  .context-strip {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 24px;
+  }
+  .context-block {
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .context-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .context-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--cd-ivory);
+  }
+
+  /* Geo-spatial console */
+  .map-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .search-form {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    position: relative;
+    min-width: 280px;
+    flex: 1 1 320px;
+    max-width: 440px;
+  }
+  .search-results {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 1100;
+    background: var(--cd-midnight);
+    border: 1px solid var(--cd-border);
+    border-radius: 8px;
+    display: none;
+    max-height: 240px;
+    overflow-y: auto;
+  }
+  .search-results button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--cd-border);
+    color: var(--cd-silver);
+    padding: 10px 12px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .search-results button:last-child { border-bottom: 0; }
+  .search-results button:hover { background: rgba(200, 169, 107, 0.12); color: var(--cd-ivory); }
+
+  .toolbar-groups {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .seg-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    background: var(--cd-midnight);
+    border: 1px solid var(--cd-border);
+    border-radius: 10px;
+    overflow-x: auto;
+    max-width: 100%;
+  }
+  .seg-btn {
+    background: transparent;
+    border: 0;
+    color: var(--cd-muted);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: 7px;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background-color var(--cd-transition), color var(--cd-transition);
+  }
+  .seg-btn:hover { color: var(--cd-ivory); }
+  .seg-btn.active {
+    background: var(--cd-surface);
+    color: var(--cd-gold);
+    border: 1px solid rgba(200, 169, 107, 0.45);
+  }
+
+  .map-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1.75fr) 390px;
+    gap: 16px;
+    align-items: stretch;
+  }
+  .map-stage {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  #leafletMap {
+    width: 100%;
+    height: 600px;
+    background: #050914;
+  }
+  .leaflet-container {
+    background: #050914;
+    font-family: var(--cd-body);
+  }
+  .leaflet-control-attribution {
+    background: rgba(8, 15, 29, 0.8) !important;
+    color: var(--cd-muted) !important;
+    font-size: 10px !important;
+  }
+  .leaflet-control-attribution a { color: var(--cd-silver) !important; }
+  .leaflet-bar a {
+    background-color: var(--cd-midnight) !important;
+    color: var(--cd-ivory) !important;
+    border-color: var(--cd-border) !important;
+  }
+  .leaflet-bar a:hover {
+    background-color: var(--cd-surface) !important;
+    color: var(--cd-gold) !important;
+  }
+
+  .map-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 18px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--cd-border);
+    font-size: 12px;
+    color: var(--cd-muted);
+  }
+  .legend-items {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    align-items: center;
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  /* Inspector drawer */
+  .inspector {
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 16px;
+    max-height: 646px;
+    overflow-y: auto;
+  }
+  .inspector h3 {
+    font-family: var(--cd-heading);
+    font-weight: 400;
+    font-size: 30px;
+    line-height: 1.1;
+    margin: 6px 0 4px;
+    color: var(--cd-ivory);
+  }
+  .kv-list {
+    display: grid;
+    grid-template-columns: 120px 1fr;
+    gap: 8px 12px;
+    margin: 14px 0 0;
+    padding-top: 14px;
+    border-top: 1px solid var(--cd-border);
+    font-size: 13px;
+  }
+  .kv-list dt { color: var(--cd-muted); }
+  .kv-list dd { margin: 0; color: var(--cd-silver); }
+  .factor-row { margin-top: 10px; }
+  .factor-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--cd-muted);
+  }
+  .bar {
+    height: 4px;
+    border-radius: 3px;
+    background: #192334;
+    margin-top: 4px;
+    overflow: hidden;
+  }
+  .bar i {
+    display: block;
+    height: 100%;
+    background: linear-gradient(90deg, var(--cd-blue), var(--cd-gold));
+  }
+
+  /* Queue controls */
+  .section-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+  .queue-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+  tbody tr {
+    cursor: pointer;
+    transition: background-color var(--cd-transition);
+  }
+  tbody tr:hover { background: rgba(200, 169, 107, 0.08); }
+  tbody tr.selected-row { background: rgba(200, 169, 107, 0.14); }
+
+  .verified-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 16px;
+    margin-top: 24px;
+  }
+  .verified-card {
+    padding: 20px;
+  }
+  .verified-card h3 {
+    font-family: var(--cd-heading);
+    font-size: 24px;
+    font-weight: 500;
+    margin: 6px 0 6px;
+    color: #0b1220;
+  }
+
+  @media (max-width: 1120px) {
+    .map-workspace { grid-template-columns: 1fr; }
+    .inspector { max-height: none; }
+    #leafletMap { height: 460px; }
+  }
+  @media (max-width: 900px) {
+    .hero-grid { grid-template-columns: 1fr; }
+    .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpi-cell:nth-child(3) { padding-left: 0; border-left: 0; border-top: 1px solid var(--cd-border); }
+    .kpi-cell:nth-child(4) { border-top: 1px solid var(--cd-border); }
+    .context-strip { grid-template-columns: 1fr; }
+  }
 </style>
 </head>
 <body>
-<div id="progress"></div>
-<header class="hdr"><div class="wrap">
-  <div class="mark">
-    <svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#D9E0E8"/><stop offset="1" stop-color="#C8A96B"/></linearGradient></defs>
-      <circle cx="20" cy="20" r="17" fill="none" stroke="url(#gg)" stroke-width="1.2"/>
-      <path d="M8 24c0-4 3-7 7-7 1-4 5-6 9-4 3 1 5 4 5 7 3 0 5 2 5 5" fill="none" stroke="url(#gg)" stroke-width="1.2" stroke-linecap="round"/>
-      <path d="M20 8v24M8 20h24" stroke="#AAB7C8" stroke-width=".6" opacity=".6"/></svg>
-    <div class="wordmark">CLOUD DYNASTY<small>INFINITY CITY OS</small></div>
+<header class="hdr">
+  <div class="wrap">
+    <a class="wordmark" href="/">Infinity City OS</a>
+    <nav aria-label="Primary">
+      <a href="#map-sec">Map Explorer</a>
+      <a href="#priorities">Priority Queue</a>
+      <a href="#models">Model Stack</a>
+      <a href="/report">Report Defect</a>
+    </nav>
+    <div class="hdr-action">
+      <button class="btn" id="liveGpsBtn" type="button">Use Live GPS</button>
+    </div>
   </div>
-  <nav aria-label="Primary"><a href="#map-sec">Map</a><a href="#priorities">Priorities</a><a href="#light">Verified</a><a href="/report">Report</a></nav>
-</div></header>
+</header>
 
 <main>
-<div class="wrap hero">
-  <div class="label" id="nodeLabel">INFINITY CITY OS · CITY NODE</div>
-  <h1 class="h1" style="margin-top:18px">Observe. Understand.<br><em>Prioritize. Improve.</em></h1>
-  <p class="lead">An open-source intelligence layer for cities. Citizen observations become verified, prioritised and accountable infrastructure repairs — each city runs its own node.</p>
-  <a class="btn" href="#map-sec">Enter the map</a>
-  <div class="stats" id="stats"></div>
-</div>
-
-<section id="map-sec"><div class="wrap">
-  <div class="sec-head"><span class="sec-no">01</span><div><div class="label">The Map</div><h2 class="h2">A city, <em>seen clearly</em></h2></div></div>
-  <div class="mapgrid">
-    <div class="card" style="padding:14px">
-      <svg id="map" role="img" aria-label="Map of reported potholes in the pilot area"></svg>
-      <div class="legend label" id="legend"></div>
+  <div class="wrap hero">
+    <div class="hero-grid">
+      <div>
+        <div class="meta-line" id="nodeLabel">Cloud Dynasty · Ahmedabad Pilot Node</div>
+        <h1 class="h1" style="margin-top:10px">Every road defect, <em>mapped in real time.</em></h1>
+        <p class="hero-lead">Open-source geospatial civic intelligence: live citizen observations, multi-model visual screening, duplicate clustering, explainable priority scoring, and independently verified municipal repairs.</p>
+      </div>
+      <div class="context-strip" style="margin-top:0">
+        <div class="panel context-block">
+          <div class="context-head">
+            <span class="context-title">Live Location Data</span>
+            <button class="btn-ghost" id="trackToggleBtn" type="button" style="padding:4px 10px;min-height:28px;font-size:12px">Track Off</button>
+          </div>
+          <div class="meta-line" id="liveCoords">23.03900° N, 72.56000° E · Pilot center</div>
+          <div style="font-size:13px;color:var(--cd-silver)" id="livePlace">Click "Use Live GPS" to anchor your position and nearest road hazard.</div>
+        </div>
+        <div class="panel context-block">
+          <div class="context-head">
+            <span class="context-title">Road Surface & Weather</span>
+            <span class="meta-line" id="weatherSource">Open-Meteo</span>
+          </div>
+          <div class="meta-line" id="weatherMetrics">Loading Ahmedabad conditions…</div>
+          <div style="font-size:13px;color:var(--cd-silver)" id="weatherNote">Checking precipitation risk for asphalt priority.</div>
+        </div>
+      </div>
     </div>
-    <aside class="card detail" id="detail" aria-live="polite"><div class="label">Selected problem</div><p style="color:var(--cd-muted)">Select a marker to see its status, evidence level and the reasons behind its priority.</p></aside>
+
+    <div class="kpi-strip" id="stats">
+      <div class="kpi-cell"><div class="num">—</div><div class="kpi-label">Problems mapped</div></div>
+      <div class="kpi-cell"><div class="num">—</div><div class="kpi-label">Accepted reports</div></div>
+      <div class="kpi-cell"><div class="num">—</div><div class="kpi-label">Verified repairs</div></div>
+      <div class="kpi-cell"><div class="num">—</div><div class="kpi-label">Audit ledger intact</div></div>
+    </div>
   </div>
-  <p class="note" id="mapnote"></p>
-</div></section>
 
-<section id="priorities"><div class="wrap">
-  <div class="sec-head"><span class="sec-no">02</span><div><div class="label">The Priorities</div><h2 class="h2">What should be repaired <em>first</em></h2></div></div>
-  <div class="card" style="padding:10px 14px;overflow-x:auto"><table id="ptable"><thead><tr><th>#</th><th>Problem</th><th>Road</th><th>Status</th><th>Evidence</th><th>Priority</th><th>Why</th></tr></thead><tbody></tbody></table></div>
-  <p class="note">Priority = transparent weighted sum (initial, untuned weights) of severity, road importance, safety exposure, recurrence, evidence and age. Severity is an image-based estimate, not a physical measurement.</p>
-</div></section>
+  <section id="map-sec">
+    <div class="wrap">
+      <div class="section-bar">
+        <div>
+          <div class="meta-line">01 · Geospatial Command Canvas</div>
+          <h2 class="h2" style="margin-top:4px">Live Ahmedabad Corridor Map</h2>
+        </div>
+        <div class="toolbar-groups">
+          <button class="btn-ghost active" id="toggleCorridorsBtn" type="button">Pilot Corridors</button>
+          <button class="btn-ghost" id="fitPilotBtn" type="button">Fit Pilot Bounds</button>
+        </div>
+      </div>
 
-<div class="light" id="light"><div class="wrap">
-  <div class="label">A different dimension · 05</div>
-  <h2 class="h2" style="margin-top:14px">Not everything extraordinary lives in darkness.<br><em>Some things are born in light.</em></h2>
-  <p style="max-width:640px;color:#33405a">Public accountability: repairs that were completed <b>and independently verified</b>, with who verified them.</p>
-  <div class="grid3" id="verified"></div>
-  <p class="note" id="lightnote"></p>
-</div></div>
+      <div class="map-toolbar">
+        <form class="search-form" id="searchForm">
+          <input id="searchInput" type="search" placeholder="Search Ahmedabad street or landmark (e.g. CG Road, School)…" aria-label="Search Ahmedabad street or landmark" autocomplete="off">
+          <button class="btn-ghost" type="submit">Locate</button>
+          <div class="search-results" id="searchResults" role="listbox"></div>
+        </form>
+
+        <div class="toolbar-groups">
+          <div class="seg-group" id="statusFilters" role="group" aria-label="Filter defects by status">
+            <button class="seg-btn active" type="button" data-status="ALL">All</button>
+            <button class="seg-btn" type="button" data-status="OPEN">Open</button>
+            <button class="seg-btn" type="button" data-status="ASSIGNED">Assigned</button>
+            <button class="seg-btn" type="button" data-status="REPAIR_CLAIMED">Claimed</button>
+            <button class="seg-btn" type="button" data-status="VERIFIED_COMPLETE">Verified</button>
+          </div>
+          <div class="seg-group" id="basemapSwitch" role="group" aria-label="Select map layer">
+            <button class="seg-btn active" type="button" data-layer="dark">Dark Atlas</button>
+            <button class="seg-btn" type="button" data-layer="voyager">CARTO Voyager</button>
+            <button class="seg-btn" type="button" data-layer="street">OSM Street</button>
+            <button class="seg-btn" type="button" data-layer="satellite">Satellite</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="map-workspace">
+        <div class="panel map-stage">
+          <div id="leafletMap" role="region" aria-label="Interactive geospatial pothole map"></div>
+          <div class="map-legend">
+            <div class="legend-items" id="legend"></div>
+            <div class="meta-line" id="mapnote"></div>
+          </div>
+        </div>
+
+        <aside class="panel inspector" id="detail" aria-live="polite">
+          <div>
+            <div class="meta-line">Spatial Defect Inspector</div>
+            <h3>Loading…</h3>
+            <p style="color:var(--cd-muted);font-size:14px">Select a marker on the map or row in the queue.</p>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <section id="priorities">
+    <div class="wrap">
+      <div class="section-bar">
+        <div>
+          <div class="meta-line">02 · Explainable Municipal Dispatch</div>
+          <h2 class="h2" style="margin-top:4px">Prioritized Repair Queue</h2>
+        </div>
+        <div class="queue-controls">
+          <input id="queueFilter" type="search" placeholder="Filter by ID or road…" aria-label="Filter repair queue" style="width:240px">
+          <select id="queueSort" aria-label="Sort repair queue" style="width:210px">
+            <option value="priority">Sort: Highest Priority</option>
+            <option value="distance">Sort: Nearest to GPS</option>
+            <option value="reporters">Sort: Most Reporters</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="panel" style="overflow-x:auto">
+        <table id="ptable">
+          <thead>
+            <tr>
+              <th>Rank</th>
+              <th>Problem</th>
+              <th>Corridor / Road</th>
+              <th>Status</th>
+              <th>Evidence</th>
+              <th style="text-align:right">Distance</th>
+              <th style="text-align:right">Priority</th>
+              <th>Key Drivers</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="meta-line" style="margin-top:12px">Priority uses an explainable 6-factor weighted model (initial design weights): severity, road importance, safety exposure, recurrence, evidence, and age. Severity is an image-based estimate.</p>
+    </div>
+  </section>
+
+  <section id="models">
+    <div class="wrap">
+      <div class="section-bar">
+        <div>
+          <div class="meta-line">03 · Free-Tier Intelligence & Open API Architecture</div>
+          <h2 class="h2" style="margin-top:4px">Multi-Model Cascade & Geospatial Services</h2>
+        </div>
+        <div class="toolbar-groups">
+          <button class="btn-ghost" id="probeProvidersBtn" type="button">Check Stage-2 Keys</button>
+          <a class="btn-ghost" href="/report">Submit Field Observation</a>
+        </div>
+      </div>
+      <div class="meta-line" id="probeOut" style="margin-bottom:12px"></div>
+
+      <div class="panel" style="overflow-x:auto">
+        <table id="stackTable">
+          <thead>
+            <tr>
+              <th>Pipeline Stage</th>
+              <th>Model / Service</th>
+              <th>Provider</th>
+              <th>Tier</th>
+              <th>State</th>
+              <th>Operational Role</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <div class="light" id="light">
+    <div class="wrap">
+      <div class="meta-line">04 · Public Accountability & Cryptographic Federation</div>
+      <h2 class="h2" style="margin-top:6px">Independently Verified Repairs</h2>
+      <p style="max-width:66ch;color:#33405a;margin:10px 0 0">Every repair listed here cleared automated before/after visual checks and was confirmed by an independent field verifier or multi-citizen quorum.</p>
+
+      <div class="verified-grid" id="verified"></div>
+
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;margin-top:28px;padding-top:20px;border-top:1px solid #dcdad2">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:14px">
+          <button class="btn" id="verifyFedBtn" type="button">Verify Ed25519 Bundle</button>
+          <span class="meta-line" id="fedStatus">Node signature verification ready</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:18px;font-size:13px;font-weight:500;color:#22304a">
+          <a href="/api/v1/open-data/problems.geojson" target="_blank" rel="noopener">Export GeoJSON</a>
+          <a href="/api/v1/open311/requests" target="_blank" rel="noopener">Open311 v2 Feed</a>
+          <a href="/api/v1/audit/verify" target="_blank" rel="noopener">Audit Chain JSON</a>
+        </div>
+      </div>
+    </div>
+  </div>
 </main>
 
-<footer><div class="wrap">
-  <div class="mono-mega" aria-hidden="true">CLOUD DYNASTY</div>
-  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:30px">
-    <div class="label">Beyond Boundaries. Beyond Time.</div>
-    <div class="label" id="foot"></div>
+<footer>
+  <div class="wrap" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px">
+    <div>Cloud Dynasty · Infinity City OS · Open Civic Infrastructure</div>
+    <div class="meta-line" id="foot"></div>
   </div>
-</div></footer>
+</footer>
 
+<script src="/vendor/leaflet/leaflet.js"></script>
 <script>
 (function () {
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const COLORS = { OPEN: "#C8A96B", REOPENED: "#C8A96B", ASSIGNED: "#5b8ccc", REPAIR_CLAIMED: "#AAB7C8", VERIFIED_COMPLETE: "#8f7bd1" };
-  const LABELS = { OPEN: "Open", REOPENED: "Reopened", ASSIGNED: "Assigned", REPAIR_CLAIMED: "Repair claimed", VERIFIED_COMPLETE: "Verified complete" };
+  const COLORS = {
+    OPEN: "#C8A96B",
+    REOPENED: "#D99B3B",
+    ASSIGNED: "#4E86C6",
+    REPAIR_CLAIMED: "#AAB7C8",
+    VERIFIED_COMPLETE: "#8F7BD1",
+  };
+  const LABELS = {
+    OPEN: "Open",
+    REOPENED: "Reopened",
+    ASSIGNED: "Assigned",
+    REPAIR_CLAIMED: "Repair claimed",
+    VERIFIED_COMPLETE: "Verified complete",
+  };
   const snap = window.ICOS_SNAPSHOT;
 
-  async function load() {
-    if (snap) return snap;
-    const [layers, problems, stats] = await Promise.all(
-      ["/api/v1/city/layers", "/api/v1/problems", "/api/v1/stats"].map((u) => fetch(u).then((r) => r.json())));
-    return { layers, problems, stats, details: {}, live: true };
+  let state = {
+    data: null,
+    statusFilter: "ALL",
+    queueQuery: "",
+    queueSort: "priority",
+    selectedId: null,
+    basemap: "dark",
+    showCorridors: true,
+    userLoc: { lat: 23.039, lon: 72.56, accuracy: null, isLive: false, street: "Ahmedabad Pilot Center" },
+    watchId: null,
+    map: null,
+    tileLayer: null,
+    corridorLayer: null,
+    markerLayer: null,
+    userLayer: null,
+    geocodeMemo: new Map(),
+  };
+
+  function haversineM(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
-  function render(d) {
-    const { layers, problems, stats } = d;
+  function bearingStr(lat1, lon1, lat2, lon2) {
+    const y = Math.sin((lon2 - lon1) * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180);
+    const x = Math.cos(lat1 * Math.PI / 180) * Math.sin(lat2 * Math.PI / 180) -
+      Math.sin(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.cos((lon2 - lon1) * Math.PI / 180);
+    const deg = ((Math.atan2(y, x) * 180 / Math.PI) + 360) % 360;
+    const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+    return dirs[Math.round(deg / 45) % 8];
+  }
+
+  function fmtDist(m) {
+    return m >= 1000 ? (m / 1000).toFixed(2) + " km" : Math.round(m) + " m";
+  }
+
+  const TILES = {
+    dark: {
+      url: "/api/v1/map/tiles/dark_all/{z}/{x}/{y}.png",
+      attr: "&copy; OpenStreetMap &copy; CARTO (Authenticated)",
+    },
+    voyager: {
+      url: "/api/v1/map/tiles/voyager/{z}/{x}/{y}.png",
+      attr: "&copy; OpenStreetMap &copy; CARTO Voyager",
+    },
+    street: {
+      url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      attr: "&copy; OpenStreetMap contributors",
+    },
+    satellite: {
+      url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      attr: "Tiles &copy; Esri",
+    },
+  };
+
+  async function loadAll() {
+    if (snap) return snap;
+    const [layers, problems, stats, weather, stack] = await Promise.all([
+      fetch("/api/v1/city/layers").then((r) => r.json()),
+      fetch("/api/v1/problems").then((r) => r.json()),
+      fetch("/api/v1/stats").then((r) => r.json()),
+      fetch("/api/v1/city/weather").then((r) => r.json()).catch(() => null),
+      fetch("/api/v1/intelligence/stack").then((r) => r.json()).catch(() => null),
+    ]);
+    return { layers, problems, stats, weather, stack, details: {}, live: true };
+  }
+
+  function initMap(layers) {
     const [minLat, minLon, maxLat, maxLon] = layers.bbox;
-    const W = 900, H = Math.round(W * (maxLat - minLat) / ((maxLon - minLon) * Math.cos(minLat * Math.PI / 180)));
-    const X = (lon) => ((lon - minLon) / (maxLon - minLon)) * W, Y = (lat) => ((maxLat - lat) / (maxLat - minLat)) * H;
-    const svg = document.getElementById("map");
-    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-    const wClass = { arterial: 7, collector: 5, local: 3, lane: 2 };
-    let s = `<defs><radialGradient id="glow"><stop offset="0" stop-color="#C8A96B" stop-opacity=".30"/><stop offset="1" stop-color="#C8A96B" stop-opacity="0"/></radialGradient></defs>`;
-    for (let i = 1; i < 10; i++) s += `<line x1="${W * i / 10}" y1="0" x2="${W * i / 10}" y2="${H}" stroke="#252F3D" stroke-width=".5" opacity=".5"/><line x1="0" y1="${H * i / 10}" x2="${W}" y2="${H * i / 10}" stroke="#252F3D" stroke-width=".5" opacity=".5"/>`;
-    layers.roads.forEach((r) => { s += `<polyline fill="none" stroke="#1d2a3d" stroke-width="${wClass[r.class] + 2}" stroke-linecap="round" points="${r.line.map((p) => X(p[1]) + "," + Y(p[0])).join(" ")}"/><polyline fill="none" stroke="#3a4a63" stroke-width="${wClass[r.class] - 1.5}" stroke-linecap="round" points="${r.line.map((p) => X(p[1]) + "," + Y(p[0])).join(" ")}"/>`; });
-    layers.pois.forEach((p) => { s += `<path d="M${X(p.lon)} ${Y(p.lat) - 9} l8 9 l-8 9 l-8 -9 z" fill="none" stroke="#D9E0E8" stroke-width="1.2" opacity=".8"><title>${esc(p.name)}</title></path>`; });
-    const active = problems.filter((p) => p.status !== "VERIFIED_COMPLETE");
-    active.forEach((p) => { s += `<circle cx="${X(p.lon)}" cy="${Y(p.lat)}" r="${28 + p.priority * 0.5}" fill="url(#glow)"/>`; });
-    problems.forEach((p) => {
-      const r = 6 + p.priority / 9, c = COLORS[p.status] || "#fff", confirmed = p.trust === "CONFIRMED";
-      s += `<g class="marker" tabindex="0" role="button" data-id="${esc(p.id)}" aria-label="${esc(p.id)} ${esc(LABELS[p.status])} priority ${p.priority}">
-        <circle cx="${X(p.lon)}" cy="${Y(p.lat)}" r="${r}" fill="${confirmed ? c : "#050914"}" stroke="${c}" stroke-width="2"${p.status === "REOPENED" ? ' stroke-dasharray="3 2"' : ""}/>
-        <title>${esc(p.id)} · ${esc(LABELS[p.status])} · priority ${p.priority}</title></g>`;
-    });
-    svg.innerHTML = s;
-    svg.querySelectorAll(".marker").forEach((g) => {
-      const open = () => showDetail(d, g.dataset.id);
-      g.addEventListener("click", open); g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
-    });
-    document.getElementById("legend").innerHTML =
-      Object.keys(LABELS).map((k) => `<span><i class="dot" style="background:${COLORS[k]}"></i>${LABELS[k]}</span>`).join("") +
-      `<span><i class="dot" style="border:2px solid #C8A96B"></i>Unverified (AI only)</span><span><i class="dot" style="background:#C8A96B"></i>Confirmed</span>`;
-    document.getElementById("mapnote").textContent = layers.note || "";
+    const bounds = L.latLngBounds([minLat, minLon], [maxLat, maxLon]);
+    const map = L.map("leafletMap", {
+      zoomControl: true,
+      preferCanvas: true,
+    }).fitBounds(bounds.pad(0.08));
 
-    const by = stats.problems_by_status || {}, rep = stats.reports_by_decision || {};
-    const tiles = [
-      [stats.problems_total || 0, "Problems mapped"], [rep.accepted || 0, "Accepted reports"],
-      [(by.VERIFIED_COMPLETE || 0), "Verified repairs"], [stats.audit && stats.audit.ok ? "✓" : "✗", "Audit chain intact"]];
-    document.getElementById("stats").innerHTML = tiles.map((t) => `<div class="card stat"><div class="num">${esc(t[0])}</div><span class="label">${esc(t[1])}</span></div>`).join("");
-    document.getElementById("nodeLabel").textContent = `INFINITY CITY OS · ${(stats.city || "").toUpperCase()} NODE · ${stats.node_id || ""}`;
-    document.getElementById("foot").textContent = `${stats.node_id || ""} · ${d.live ? "live" : "snapshot"}`;
+    L.control.scale({ metric: true, imperial: false }).addTo(map);
+    state.map = map;
+    state.corridorLayer = L.layerGroup().addTo(map);
+    state.markerLayer = L.layerGroup().addTo(map);
+    state.userLayer = L.layerGroup().addTo(map);
 
-    const top = active.slice().sort((a, b) => b.priority - a.priority).slice(0, 10);
-    document.querySelector("#ptable tbody").innerHTML = top.map((p, i) => {
-      const det = (d.details || {})[p.id], why = det ? det.explanation.slice(0, 3).map(esc).join("<br>") : "";
-      return `<tr><td class="label">${i + 1}</td><td>${esc(p.id)}<br><span class="label">${esc(p.severity)}</span></td><td>${esc(p.road)}</td>
-        <td><span class="pill">${esc(LABELS[p.status])}</span></td><td><span class="pill">${p.trust === "CONFIRMED" ? "Confirmed" : "Unverified"}</span><br><span class="label">${p.n_reporters} reporter(s)</span></td>
-        <td style="min-width:110px"><b style="color:var(--cd-ivory);font-size:18px">${p.priority}</b><div class="bar"><i style="width:${Math.min(100, p.priority)}%"></i></div></td><td class="label" style="letter-spacing:.06em;text-transform:none">${why}</td></tr>`;
+    setBasemap("dark");
+    drawCorridors(layers);
+  }
+
+  function setBasemap(kind) {
+    state.basemap = kind;
+    if (!state.map) return;
+    if (state.tileLayer) {
+      state.map.removeLayer(state.tileLayer);
+    }
+    const cfg = TILES[kind] || TILES.dark;
+    state.tileLayer = L.tileLayer(cfg.url, { attribution: cfg.attr, maxZoom: 19 }).addTo(state.map);
+    document.querySelectorAll("#basemapSwitch .seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.layer === kind);
+    });
+  }
+
+  function drawCorridors(layers) {
+    if (!state.corridorLayer) return;
+    state.corridorLayer.clearLayers();
+    if (!state.showCorridors) return;
+
+    const [minLat, minLon, maxLat, maxLon] = layers.bbox;
+    L.rectangle([[minLat, minLon], [maxLat, maxLon]], {
+      color: "#C8A96B",
+      weight: 1,
+      opacity: 0.35,
+      dashArray: "6 6",
+      fillOpacity: 0.02,
+      interactive: false,
+    }).addTo(state.corridorLayer);
+
+    const wMap = { arterial: 5, collector: 3.5, local: 2, lane: 1.5 };
+    (layers.roads || []).forEach((r) => {
+      L.polyline(r.line, {
+        color: "#5c769d",
+        weight: wMap[r.class] || 2.5,
+        opacity: 0.65,
+      }).bindTooltip(`${r.name} (${r.class})`, { sticky: true }).addTo(state.corridorLayer);
+    });
+
+    (layers.pois || []).forEach((poi) => {
+      L.circleMarker([poi.lat, poi.lon], {
+        radius: 5,
+        color: "#D9E0E8",
+        weight: 1.5,
+        fillColor: "#080F1D",
+        fillOpacity: 0.9,
+      }).bindTooltip(`${poi.name} · ${poi.kind}`, { direction: "top" }).addTo(state.corridorLayer);
+    });
+  }
+
+  function filteredProblems() {
+    const all = state.data?.problems || [];
+    return all.filter((p) => {
+      if (state.statusFilter !== "ALL" && p.status !== state.statusFilter) return false;
+      if (state.queueQuery) {
+        const q = state.queueQuery.toLowerCase();
+        if (!p.id.toLowerCase().includes(q) && !String(p.road || "").toLowerCase().includes(q) && !String(p.severity || "").toLowerCase().includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+
+  function renderMarkers() {
+    if (!state.markerLayer || !state.data) return;
+    state.markerLayer.clearLayers();
+    const rows = filteredProblems();
+
+    rows.forEach((p) => {
+      const color = COLORS[p.status] || "#FFFFFF";
+      const isSelected = p.id === state.selectedId;
+      const confirmed = p.trust === "CONFIRMED";
+
+      if (p.status !== "VERIFIED_COMPLETE" && p.priority >= 55) {
+        L.circleMarker([p.lat, p.lon], {
+          radius: 16 + p.priority * 0.14,
+          color: color,
+          weight: 0,
+          fillColor: color,
+          fillOpacity: 0.14,
+          interactive: false,
+        }).addTo(state.markerLayer);
+      }
+
+      const m = L.circleMarker([p.lat, p.lon], {
+        radius: isSelected ? 11 : 6 + p.priority / 16,
+        color: isSelected ? "#F4F3EF" : color,
+        weight: isSelected ? 3 : 2,
+        dashArray: p.status === "REOPENED" ? "3 2" : undefined,
+        fillColor: confirmed ? color : "#050914",
+        fillOpacity: confirmed ? 0.92 : 0.95,
+      });
+
+      m.bindTooltip(
+        `<div style="font-family:'IBM Plex Mono',monospace;font-size:11px"><b>${esc(p.id)}</b> · ${esc(LABELS[p.status] || p.status)}<br>Priority ${p.priority} · ${esc(p.severity)} · ${esc(p.road)}</div>`,
+        { direction: "top" }
+      );
+      m.on("click", () => selectProblem(p.id, false));
+      m.addTo(state.markerLayer);
+    });
+  }
+
+  function renderUserMarker() {
+    if (!state.userLayer) return;
+    state.userLayer.clearLayers();
+    const u = state.userLoc;
+    if (!u.isLive) return;
+
+    if (u.accuracy && Number.isFinite(u.accuracy)) {
+      L.circle([u.lat, u.lon], {
+        radius: Math.min(u.accuracy, 500),
+        color: "#4E86C6",
+        weight: 1,
+        fillColor: "#4E86C6",
+        fillOpacity: 0.12,
+        interactive: false,
+      }).addTo(state.userLayer);
+    }
+
+    L.circleMarker([u.lat, u.lon], {
+      radius: 8,
+      color: "#F4F3EF",
+      weight: 2.5,
+      fillColor: "#4E86C6",
+      fillOpacity: 1,
+    }).bindTooltip(`Your live GPS (${u.street || "Current location"})`).addTo(state.userLayer);
+  }
+
+  function updateLiveContextPanel() {
+    const u = state.userLoc;
+    document.getElementById("liveCoords").textContent =
+      `${u.lat.toFixed(5)}° N, ${u.lon.toFixed(5)}° E` +
+      (u.accuracy ? ` · ±${Math.round(u.accuracy)} m` : " · Pilot reference");
+
+    const active = (state.data?.problems || []).filter((p) => p.status !== "VERIFIED_COMPLETE");
+    let nearestLine = "";
+    if (active.length > 0) {
+      let nearest = active[0];
+      let minD = haversineM(u.lat, u.lon, nearest.lat, nearest.lon);
+      for (const p of active) {
+        const d = haversineM(u.lat, u.lon, p.lat, p.lon);
+        if (d < minD) { minD = d; nearest = p; }
+      }
+      const dir = bearingStr(u.lat, u.lon, nearest.lat, nearest.lon);
+      nearestLine = ` · Nearest active defect ${nearest.id} (${fmtDist(minD)} ${dir})`;
+    }
+    document.getElementById("livePlace").textContent = `${u.street}${nearestLine}`;
+  }
+
+  async function resolveStreetForPoint(lat, lon) {
+    const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+    if (state.geocodeMemo.has(key)) return state.geocodeMemo.get(key);
+    if (!state.data?.live) return null;
+    try {
+      const g = await fetch(`/api/v1/city/geocode?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`).then((r) => r.json());
+      state.geocodeMemo.set(key, g);
+      return g;
+    } catch {
+      return null;
+    }
+  }
+
+  async function selectProblem(id, fly = true) {
+    state.selectedId = id;
+    renderMarkers();
+    renderQueue();
+    const p = (state.data?.problems || []).find((x) => x.id === id);
+    if (!p) return;
+
+    if (fly && state.map) {
+      state.map.flyTo([p.lat, p.lon], Math.max(state.map.getZoom(), 16), { duration: 0.55 });
+    }
+
+    let det = (state.data?.details || {})[id];
+    if (!det && state.data?.live) {
+      try {
+        const resp = await fetch("/api/v1/problems/" + encodeURIComponent(id)).then((r) => r.json());
+        det = resp.priority;
+        if (det) state.data.details[id] = det;
+      } catch {}
+    }
+
+    const dist = haversineM(state.userLoc.lat, state.userLoc.lon, p.lat, p.lon);
+    const dir = bearingStr(state.userLoc.lat, state.userLoc.lon, p.lat, p.lon);
+    const f = (det && det.factors) || {};
+    const bars = Object.keys(f).map((k) =>
+      `<div class="factor-row">
+        <div class="factor-head"><span>${esc(k.replace("_", " "))}</span><span class="mono">${Math.round(f[k] * 100)}%</span></div>
+        <div class="bar"><i style="width:${Math.round(f[k] * 100)}%"></i></div>
+      </div>`
+    ).join("");
+
+    document.getElementById("detail").innerHTML = `
+      <div>
+        <div class="meta-line">${esc(p.id)} · ${esc(p.category)} · ${esc(LABELS[p.status] || p.status)}</div>
+        <h3>Priority ${p.priority} <span style="font-size:18px;color:var(--cd-muted)">/ 100 (${esc(det ? det.band : "scored")})</span></h3>
+        <div class="meta-line" id="inspStreet">${esc(p.road)}</div>
+        <dl class="kv-list">
+          <dt>Coordinates</dt><dd class="mono">${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</dd>
+          <dt>From Location</dt><dd class="mono">${fmtDist(dist)} ${dir}</dd>
+          <dt>Severity</dt><dd>${esc(p.severity)} (image estimate)</dd>
+          <dt>Trust Basis</dt><dd>${p.trust === "CONFIRMED" ? "Confirmed — " + esc((p.trust_basis || "").replaceAll("_", " ")) : "Unverified — AI observation"}</dd>
+          <dt>Reporters</dt><dd class="mono">${p.n_reporters}</dd>
+          <dt>Reopened</dt><dd class="mono">${p.reopened_count}&times;</dd>
+          <dt>Nearest POI</dt><dd class="mono">${det && det.poi_distance_m !== undefined ? Math.round(det.poi_distance_m) + " m" : "—"}</dd>
+        </dl>
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--cd-border)">
+          <div class="meta-line" style="margin-bottom:6px">Priority Factor Weights</div>
+          ${bars}
+        </div>
+        ${state.data?.live ? `
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--cd-border)">
+          <div class="meta-line" style="margin-bottom:8px">Pilot Lifecycle Actions</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            ${p.trust !== "CONFIRMED" ? `<button class="btn-ghost" type="button" id="actFieldConfirm" style="font-size:12px;padding:6px 10px;min-height:32px">Field Confirm</button>` : ""}
+            ${(p.status === "OPEN" || p.status === "REOPENED") ? `<button class="btn-ghost" type="button" id="actAssign" style="font-size:12px;padding:6px 10px;min-height:32px">Assign Crew</button>` : ""}
+            ${p.status === "REPAIR_CLAIMED" ? `<button class="btn-ghost" type="button" id="actVerifyFixed" style="font-size:12px;padding:6px 10px;min-height:32px">Verify Fixed</button>` : ""}
+            ${p.status === "REPAIR_CLAIMED" ? `<button class="btn-ghost" type="button" id="actVerifyReopen" style="font-size:12px;padding:6px 10px;min-height:32px">Reopen</button>` : ""}
+          </div>
+          <div class="meta-line" id="actStatus" style="margin-top:8px"></div>
+        </div>` : ""}
+      </div>
+    `;
+
+    if (state.data?.live) {
+      const devAction = async (role, url, body) => {
+        const out = document.getElementById("actStatus");
+        if (out) out.textContent = "Updating problem status…";
+        try {
+          const tResp = await fetch("/api/v1/auth/dev-token", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ user: `pilot_${role}`, role }),
+          });
+          if (!tResp.ok) throw new Error("Dev tokens disabled");
+          const { token } = await tResp.json();
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify(body || {}),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          const idx = state.data.problems.findIndex((x) => x.id === data.id);
+          if (idx >= 0) state.data.problems[idx] = data;
+          const freshStats = await fetch("/api/v1/stats").then((r) => r.json());
+          state.data.stats = freshStats;
+          refreshKpis(freshStats);
+          await selectProblem(id, false);
+        } catch (err) {
+          if (out) out.textContent = `Action error: ${err.message}`;
+        }
+      };
+      const bConfirm = document.getElementById("actFieldConfirm");
+      if (bConfirm) bConfirm.addEventListener("click", () => devAction("verifier", `/api/v1/problems/${encodeURIComponent(id)}/field-confirm`));
+      const bAssign = document.getElementById("actAssign");
+      if (bAssign) bAssign.addEventListener("click", () => devAction("admin", `/api/v1/problems/${encodeURIComponent(id)}/assign`, { crew: "crew01" }));
+      const bVerFix = document.getElementById("actVerifyFixed");
+      if (bVerFix) bVerFix.addEventListener("click", () => devAction("verifier", `/api/v1/problems/${encodeURIComponent(id)}/verify`, { outcome: "fixed" }));
+      const bVerReopen = document.getElementById("actVerifyReopen");
+      if (bVerReopen) bVerReopen.addEventListener("click", () => devAction("verifier", `/api/v1/problems/${encodeURIComponent(id)}/verify`, { outcome: "not_fixed" }));
+    }
+
+    const geo = await resolveStreetForPoint(p.lat, p.lon);
+    if (geo && state.selectedId === id) {
+      const area = geo.neighbourhood ? ` · ${geo.neighbourhood}` : "";
+      const el = document.getElementById("inspStreet");
+      if (el) el.textContent = `${geo.road}${area}`;
+    }
+  }
+
+  function renderQueue() {
+    const rows = filteredProblems().slice().sort((a, b) => {
+      if (state.queueSort === "distance") {
+        return haversineM(state.userLoc.lat, state.userLoc.lon, a.lat, a.lon) - haversineM(state.userLoc.lat, state.userLoc.lon, b.lat, b.lon);
+      }
+      if (state.queueSort === "reporters") {
+        return b.n_reporters - a.n_reporters || b.priority - a.priority;
+      }
+      return b.priority - a.priority || a.id.localeCompare(b.id);
+    });
+
+    const tbody = document.querySelector("#ptable tbody");
+    if (rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--cd-muted);padding:28px">No road defects match the current filter. Clear search or switch status filter to view all records.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = rows.map((p, i) => {
+      const dist = haversineM(state.userLoc.lat, state.userLoc.lon, p.lat, p.lon);
+      const det = (state.data?.details || {})[p.id];
+      const why = det && det.explanation ? det.explanation.slice(0, 2).map(esc).join(" · ") : `${esc(p.severity)} severity`;
+      const color = COLORS[p.status] || "#FFFFFF";
+      return `<tr data-id="${esc(p.id)}" class="${p.id === state.selectedId ? "selected-row" : ""}">
+        <td class="mono">${i + 1}</td>
+        <td><strong style="color:var(--cd-ivory)">${esc(p.id)}</strong><br><span class="meta-line">${esc(p.severity)}</span></td>
+        <td>${esc(p.road)}<br><span class="meta-line">${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}</span></td>
+        <td><span class="swatch" style="background:${color};margin-right:6px"></span>${esc(LABELS[p.status] || p.status)}</td>
+        <td>${p.trust === "CONFIRMED" ? "Confirmed" : "Unverified"} · <span class="mono">${p.n_reporters}</span></td>
+        <td class="mono" style="text-align:right">${fmtDist(dist)}</td>
+        <td class="mono" style="text-align:right;color:var(--cd-ivory)"><strong>${p.priority}</strong></td>
+        <td class="meta-line">${why}</td>
+      </tr>`;
     }).join("");
 
+    tbody.querySelectorAll("tr[data-id]").forEach((tr) => {
+      tr.addEventListener("click", () => selectProblem(tr.dataset.id, true));
+    });
+  }
+
+  function renderStack(stack) {
+    const tbody = document.querySelector("#stackTable tbody");
+    const rows = stack?.multi_model?.model_directory_routing || [];
+    if (rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" style="color:var(--cd-muted)">Stack metadata unavailable.</td></tr>`;
+      return;
+    }
+    const statusLabel = {
+      active: "Active",
+      configured: "Configured",
+      key_optional: "Optional Env Key",
+      roadmap: "Roadmap",
+    };
+    tbody.innerHTML = rows.map((r) => `
+      <tr>
+        <td style="font-weight:500;color:var(--cd-ivory)">${esc(r.stage)}</td>
+        <td class="mono">${esc(r.model)}</td>
+        <td>${esc(r.provider)}</td>
+        <td class="meta-line">${esc(r.tier)}</td>
+        <td>${esc(statusLabel[r.status] || r.status)}</td>
+        <td style="color:var(--cd-muted)">${esc(r.purpose)}</td>
+      </tr>
+    `).join("");
+  }
+
+  function applyLivePosition(pos) {
+    state.userLoc.lat = pos.coords.latitude;
+    state.userLoc.lon = pos.coords.longitude;
+    state.userLoc.accuracy = pos.coords.accuracy;
+    state.userLoc.isLive = true;
+    state.userLoc.street = "Live GPS anchored";
+
+    renderUserMarker();
+    updateLiveContextPanel();
+    renderQueue();
+    if (state.selectedId) selectProblem(state.selectedId, false);
+    if (state.map) state.map.flyTo([state.userLoc.lat, state.userLoc.lon], 15, { duration: 0.6 });
+
+    resolveStreetForPoint(state.userLoc.lat, state.userLoc.lon).then((geo) => {
+      if (geo && geo.road) {
+        const area = geo.neighbourhood ? ` (${geo.neighbourhood})` : "";
+        state.userLoc.street = `${geo.road}${area}`;
+        updateLiveContextPanel();
+      }
+    });
+  }
+
+  function requestLiveLocation() {
+    if (!navigator.geolocation) {
+      document.getElementById("livePlace").textContent = "Geolocation is unavailable in this browser.";
+      return;
+    }
+    document.getElementById("livePlace").textContent = "Acquiring live GPS coordinates…";
+    navigator.geolocation.getCurrentPosition(
+      applyLivePosition,
+      (err) => {
+        document.getElementById("livePlace").textContent = `GPS permission unavailable (${err.message}); showing Ahmedabad pilot center.`;
+      },
+      { enableHighAccuracy: true, timeout: 12000 }
+    );
+  }
+
+  function toggleLiveTracking() {
+    const btn = document.getElementById("trackToggleBtn");
+    if (state.watchId !== null) {
+      navigator.geolocation.clearWatch(state.watchId);
+      state.watchId = null;
+      btn.textContent = "Track Off";
+      btn.classList.remove("active");
+      return;
+    }
+    if (!navigator.geolocation) return;
+    btn.textContent = "Tracking On";
+    btn.classList.add("active");
+    state.watchId = navigator.geolocation.watchPosition(applyLivePosition, () => {}, { enableHighAccuracy: true });
+  }
+
+  function refreshKpis(stats) {
+    const by = stats.problems_by_status || {};
+    const rep = stats.reports_by_decision || {};
+    const tiles = [
+      [stats.problems_total || 0, "Problems mapped"],
+      [rep.accepted || 0, "Accepted citizen reports"],
+      [by.VERIFIED_COMPLETE || 0, "Independently verified repairs"],
+      [stats.audit && stats.audit.ok ? `${stats.audit.length || 0}` : "Alert", stats.audit && stats.audit.ok ? "Audit chain events intact" : "Audit check failed"],
+    ];
+    document.getElementById("stats").innerHTML = tiles.map((t) =>
+      `<div class="kpi-cell"><div class="num">${esc(t[0])}</div><div class="kpi-label">${esc(t[1])}</div></div>`
+    ).join("");
+  }
+
+  function renderAll(d) {
+    state.data = d;
+    const { stats, layers, problems, weather, stack } = d;
+    refreshKpis(stats);
+
+    document.getElementById("nodeLabel").textContent = `Cloud Dynasty · ${(stats.city || "Ahmedabad")} Pilot Node · ${stats.node_id || ""}`;
+    document.getElementById("foot").textContent = `${stats.node_id || ""} · ${d.live ? "Live Node" : "Static Snapshot"}`;
+    document.getElementById("mapnote").textContent = layers.note || "";
+
+    if (weather && weather.source !== "unavailable") {
+      const temp = weather.temperature_c !== null ? `${weather.temperature_c}°C` : "—";
+      const rain = weather.precipitation_probability_pct !== null ? `${weather.precipitation_probability_pct}% 6h rain probability` : "0% rain";
+      const risk = String(weather.road_moisture_risk || "dry").replace("_", " ");
+      document.getElementById("weatherMetrics").textContent = `${temp} · ${rain} · Moisture risk: ${risk}`;
+      document.getElementById("weatherNote").textContent = weather.monsoon_priority_note;
+    } else if (weather) {
+      document.getElementById("weatherMetrics").textContent = "Weather service offline";
+      document.getElementById("weatherNote").textContent = weather.monsoon_priority_note || "";
+    }
+
+    document.getElementById("legend").innerHTML =
+      Object.keys(LABELS).map((k) => `<span class="legend-item"><i class="swatch" style="background:${COLORS[k]}"></i>${LABELS[k]}</span>`).join("") +
+      `<span class="legend-item"><i class="swatch" style="border:2px solid #C8A96B"></i>Hollow = AI only</span>`;
+
+    initMap(layers);
+    updateLiveContextPanel();
+    renderStack(stack);
+
+    const topActive = problems.filter((p) => p.status !== "VERIFIED_COMPLETE").sort((a, b) => b.priority - a.priority)[0] || problems[0];
+    if (topActive) {
+      selectProblem(topActive.id, false);
+    } else {
+      renderQueue();
+    }
+
     const done = problems.filter((p) => p.status === "VERIFIED_COMPLETE");
-    document.getElementById("verified").innerHTML = done.length ? done.map((p) =>
-      `<div class="card"><div class="label">${esc(p.id)} · ${esc(p.road)}</div><h3 style="font-family:var(--cd-heading);font-weight:400;font-size:28px;margin:10px 0 6px">Repair verified</h3>
-       <span class="pill">${p.verification_basis === "field_verifier" ? "Independent field verifier" : "Community quorum"}</span>
-       <p style="font-size:14px;color:#33405a;margin-bottom:0">Originally ${esc(p.severity)} severity, ${p.n_reporters} reporter(s).</p></div>`).join("")
-      : `<div class="card">No verified repairs yet.</div>`;
-    document.getElementById("lightnote").textContent = "Reports are AI-assisted observations until independently verified; this panel lists only repairs confirmed by an independent party.";
+    document.getElementById("verified").innerHTML = done.length
+      ? done.map((p) => `
+          <article class="panel verified-card">
+            <div class="meta-line">${esc(p.id)} · ${esc(p.road)}</div>
+            <h3>Repair verified</h3>
+            <div style="font-size:13px;color:#33405a">${p.verification_basis === "field_verifier" ? "Independent field verifier" : "Community quorum"} · ${esc(p.severity)} original severity · ${p.n_reporters} reporter(s)</div>
+          </article>
+        `).join("")
+      : `<div class="panel verified-card">No verified repairs recorded yet.</div>`;
   }
 
-  async function showDetail(d, id) {
-    const p = d.problems.find((x) => x.id === id);
-    let det = (d.details || {})[id];
-    if (!det && d.live) { try { det = (await fetch("/api/v1/problems/" + encodeURIComponent(id)).then((r) => r.json())).priority; } catch (e) {} }
-    const f = (det && det.factors) || {};
-    const bars = Object.keys(f).map((k) => `<div style="margin-top:8px"><span class="label">${esc(k.replace("_", " "))}</span><div class="bar"><i style="width:${Math.round(f[k] * 100)}%"></i></div></div>`).join("");
-    document.getElementById("detail").innerHTML = `<div class="label">${esc(p.id)} · ${esc(p.category)}</div><h3>${esc(LABELS[p.status])}</h3>
-      <dl class="kv"><dt>Priority</dt><dd>${p.priority} / 100 (${esc(det ? det.band : "")})</dd><dt>Severity</dt><dd>${esc(p.severity)} <span class="label">(image estimate)</span></dd>
-      <dt>Evidence</dt><dd>${p.trust === "CONFIRMED" ? "Confirmed — " + esc((p.trust_basis || "").replaceAll("_", " ")) : "Unverified — AI observation only"}</dd>
-      <dt>Reporters</dt><dd>${p.n_reporters}</dd><dt>Road</dt><dd>${esc(p.road)}</dd><dt>Reopened</dt><dd>${p.reopened_count}×</dd></dl>${bars}`;
-  }
+  // Event listeners
+  document.getElementById("liveGpsBtn").addEventListener("click", requestLiveLocation);
+  document.getElementById("trackToggleBtn").addEventListener("click", toggleLiveTracking);
+  document.getElementById("fitPilotBtn").addEventListener("click", () => {
+    if (!state.map || !state.data?.layers) return;
+    const [minLat, minLon, maxLat, maxLon] = state.data.layers.bbox;
+    state.map.fitBounds(L.latLngBounds([minLat, minLon], [maxLat, maxLon]).pad(0.08));
+  });
+  document.getElementById("toggleCorridorsBtn").addEventListener("click", (e) => {
+    state.showCorridors = !state.showCorridors;
+    e.currentTarget.classList.toggle("active", state.showCorridors);
+    if (state.data?.layers) drawCorridors(state.data.layers);
+  });
 
-  window.addEventListener("scroll", () => {
-    const h = document.documentElement; document.getElementById("progress").style.width = (100 * h.scrollTop / Math.max(1, h.scrollHeight - h.clientHeight)) + "%";
-  }, { passive: true });
+  document.querySelectorAll("#statusFilters .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.statusFilter = btn.dataset.status || "ALL";
+      document.querySelectorAll("#statusFilters .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      renderMarkers();
+      renderQueue();
+    });
+  });
 
-  load().then(render).catch((e) => { document.getElementById("stats").innerHTML = `<div class="card stat">Could not load data: ${esc(e.message)}</div>`; });
+  document.querySelectorAll("#basemapSwitch .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setBasemap(btn.dataset.layer || "dark"));
+  });
+
+  document.getElementById("queueFilter").addEventListener("input", (e) => {
+    state.queueQuery = e.target.value.trim();
+    renderMarkers();
+    renderQueue();
+  });
+  document.getElementById("queueSort").addEventListener("change", (e) => {
+    state.queueSort = e.target.value;
+    renderQueue();
+  });
+
+  // Search bar (OSM Nominatim + Pilot fallback)
+  const searchForm = document.getElementById("searchForm");
+  const searchInput = document.getElementById("searchInput");
+  const searchResults = document.getElementById("searchResults");
+  searchForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const q = searchInput.value.trim();
+    if (q.length < 2) return;
+    searchResults.style.display = "block";
+    searchResults.innerHTML = `<button type="button" disabled>Searching Ahmedabad streets…</button>`;
+    try {
+      const items = await fetch(`/api/v1/city/search?q=${encodeURIComponent(q)}`).then((r) => r.json());
+      if (!Array.isArray(items) || items.length === 0) {
+        searchResults.innerHTML = `<button type="button" disabled>No matching streets or landmarks found.</button>`;
+        return;
+      }
+      searchResults.innerHTML = items.map((it, idx) =>
+        `<button type="button" data-idx="${idx}"><strong>${esc(it.name)}</strong><br><span class="meta-line">${esc(it.type)} · ${it.lat.toFixed(4)}, ${it.lon.toFixed(4)}</span></button>`
+      ).join("");
+      searchResults.querySelectorAll("button[data-idx]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const item = items[Number(btn.dataset.idx)];
+          searchResults.style.display = "none";
+          if (state.map && item) {
+            state.map.flyTo([item.lat, item.lon], 16, { duration: 0.65 });
+          }
+        });
+      });
+    } catch {
+      searchResults.innerHTML = `<button type="button" disabled>Search temporarily unavailable.</button>`;
+    }
+  });
+  document.addEventListener("click", (e) => {
+    if (!searchForm.contains(e.target)) searchResults.style.display = "none";
+  });
+
+  // Stage-2 provider probe
+  document.getElementById("probeProvidersBtn").addEventListener("click", async () => {
+    const out = document.getElementById("probeOut");
+    out.textContent = "Checking server-side Stage-2 AI providers…";
+    try {
+      const res = await fetch("/api/v1/intelligence/probe", { method: "POST" }).then((r) => r.json());
+      const parts = (res.providers || []).map((p) => `${p.name}: ${p.status} (${p.detail})`);
+      out.textContent = parts.join(" · ");
+    } catch {
+      out.textContent = "Provider check unavailable.";
+    }
+  });
+
+  // Ed25519 federation signature verification
+  document.getElementById("verifyFedBtn").addEventListener("click", async () => {
+    const out = document.getElementById("fedStatus");
+    out.textContent = "Verifying Ed25519 signature…";
+    try {
+      const bundle = await fetch("/api/v1/federation/bundle").then((r) => r.json());
+      const ver = await fetch("/api/v1/federation/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(bundle),
+      }).then((r) => r.json());
+      out.textContent = ver.valid
+        ? `Valid Ed25519 signature · key ${ver.key_id} · ${ver.problem_count} records`
+        : `Signature invalid (${ver.reason || "error"})`;
+    } catch {
+      out.textContent = "Verification request failed";
+    }
+  });
+
+  loadAll().then(renderAll).catch((e) => {
+    document.getElementById("weatherMetrics").textContent = `Could not load node data: ${e.message}`;
+  });
 })();
 </script>
 </body>

@@ -1,0 +1,373 @@
+import { PILOT_AREA, POIS, ROADS, nearestRoad } from "./cityData.ts";
+import { ValidationError } from "./errors.ts";
+import { validCoord } from "./geo.ts";
+import { getResolvedHfVisionModel } from "./multiModel.ts";
+
+const AHMEDABAD_CENTER = { lat: 23.0225, lon: 72.5714 };
+const WEATHER_TTL_MS = 15 * 60 * 1000;
+const NOMINATIM_MIN_INTERVAL_MS = 1100;
+const NOMINATIM_USER_AGENT = "InfinityCityOS/0.1 (Cloud Dynasty Civic Prototype)";
+
+export interface WeatherContext {
+  source: "open-meteo-live" | "open-meteo-cached" | "unavailable";
+  fetched_at: string;
+  city: string;
+  temperature_c: number | null;
+  precipitation_mm: number | null;
+  rain_mm: number | null;
+  precipitation_probability_pct: number | null;
+  weather_code: number | null;
+  road_moisture_risk: "dry" | "elevated" | "monsoon_alert" | "unknown";
+  monsoon_priority_note: string;
+  error?: string;
+}
+
+export interface GeocodeResult {
+  lat: number;
+  lon: number;
+  road: string;
+  neighbourhood: string | null;
+  display_name: string | null;
+  source: "osm-nominatim-live" | "osm-nominatim-cached" | "local-pilot-fallback";
+  fallback_reason?: string;
+}
+
+let cachedWeather: { expiresAt: number; value: WeatherContext } | null = null;
+const geocodeCache = new Map<string, GeocodeResult>();
+let lastNominatimRequestAt = 0;
+let nominatimQueue: Promise<unknown> = Promise.resolve();
+
+function classifyMoistureRisk(
+  precipMm: number | null,
+  rainMm: number | null,
+  probPct: number | null,
+): { risk: WeatherContext["road_moisture_risk"]; note: string } {
+  if (precipMm === null && rainMm === null && probPct === null) {
+    return { risk: "unknown", note: "Weather telemetry unavailable; using dry baseline weights." };
+  }
+  const activeRain = Math.max(precipMm ?? 0, rainMm ?? 0);
+  const prob = probPct ?? 0;
+  if (activeRain >= 2.0 || prob >= 70) {
+    return {
+      risk: "monsoon_alert",
+      note: "Active rain or high rainfall probability increases pothole edge spalling and hidden water-filled hazards.",
+    };
+  }
+  if (activeRain > 0 || prob >= 35) {
+    return {
+      risk: "elevated",
+      note: "Moderate precipitation outlook; inspect drainage-adjacent defects sooner.",
+    };
+  }
+  return {
+    risk: "dry",
+    note: "Dry surface conditions suitable for standard hot-mix asphalt patching.",
+  };
+}
+
+export async function getAhmedabadWeather(): Promise<WeatherContext> {
+  const now = Date.now();
+  if (cachedWeather && now < cachedWeather.expiresAt) {
+    return { ...cachedWeather.value, source: "open-meteo-cached" };
+  }
+
+  const url =
+    `https://api.open-meteo.com/v1/forecast` +
+    `?latitude=${AHMEDABAD_CENTER.lat}&longitude=${AHMEDABAD_CENTER.lon}` +
+    `&current=temperature_2m,precipitation,rain,weather_code` +
+    `&hourly=precipitation_probability&forecast_days=1&timezone=Asia%2FKolkata`;
+
+  try {
+    const resp = await fetch(url, {
+      headers: { Accept: "application/json", "User-Agent": NOMINATIM_USER_AGENT },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!resp.ok) {
+      throw new Error(`Open-Meteo HTTP ${resp.status}`);
+    }
+    const data = (await resp.json()) as {
+      current?: {
+        temperature_2m?: number;
+        precipitation?: number;
+        rain?: number;
+        weather_code?: number;
+      };
+      hourly?: {
+        precipitation_probability?: number[];
+      };
+    };
+
+    const temp = typeof data.current?.temperature_2m === "number" ? data.current.temperature_2m : null;
+    const precip = typeof data.current?.precipitation === "number" ? data.current.precipitation : null;
+    const rain = typeof data.current?.rain === "number" ? data.current.rain : null;
+    const wcode = typeof data.current?.weather_code === "number" ? data.current.weather_code : null;
+    const probs = Array.isArray(data.hourly?.precipitation_probability)
+      ? data.hourly.precipitation_probability.slice(0, 6).filter((x): x is number => typeof x === "number")
+      : [];
+    const maxProb = probs.length > 0 ? Math.max(...probs) : null;
+    const moisture = classifyMoistureRisk(precip, rain, maxProb);
+
+    const value: WeatherContext = {
+      source: "open-meteo-live",
+      fetched_at: new Date(now).toISOString(),
+      city: "Ahmedabad",
+      temperature_c: temp,
+      precipitation_mm: precip,
+      rain_mm: rain,
+      precipitation_probability_pct: maxProb,
+      weather_code: wcode,
+      road_moisture_risk: moisture.risk,
+      monsoon_priority_note: moisture.note,
+    };
+    cachedWeather = { expiresAt: now + WEATHER_TTL_MS, value };
+    return value;
+  } catch (err) {
+    if (cachedWeather) {
+      return {
+        ...cachedWeather.value,
+        source: "open-meteo-cached",
+        error: err instanceof Error ? err.message : "upstream_error",
+      };
+    }
+    return {
+      source: "unavailable",
+      fetched_at: new Date(now).toISOString(),
+      city: "Ahmedabad",
+      temperature_c: null,
+      precipitation_mm: null,
+      rain_mm: null,
+      precipitation_probability_pct: null,
+      weather_code: null,
+      road_moisture_risk: "unknown",
+      monsoon_priority_note: "Live Open-Meteo weather unavailable; priority uses static road weights.",
+      error: err instanceof Error ? err.message : "fetch_failed",
+    };
+  }
+}
+
+export async function reverseGeocodeCivic(lat: number, lon: number): Promise<GeocodeResult> {
+  if (!validCoord(lat, lon)) {
+    throw new ValidationError("coordinates_invalid", "coordinates_invalid");
+  }
+  const [localRoad] = nearestRoad(lat, lon);
+  const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+  const hit = geocodeCache.get(key);
+  if (hit) {
+    return { ...hit, source: "osm-nominatim-cached" };
+  }
+
+  if (!PILOT_AREA.contains(lat, lon)) {
+    return {
+      lat,
+      lon,
+      road: localRoad.name,
+      neighbourhood: null,
+      display_name: null,
+      source: "local-pilot-fallback",
+      fallback_reason: "outside_pilot_area",
+    };
+  }
+
+  const task = nominatimQueue.then(async (): Promise<GeocodeResult> => {
+    const elapsed = Date.now() - lastNominatimRequestAt;
+    if (elapsed < NOMINATIM_MIN_INTERVAL_MS) {
+      await new Promise((r) => setTimeout(r, NOMINATIM_MIN_INTERVAL_MS - elapsed));
+    }
+    lastNominatimRequestAt = Date.now();
+
+    const url =
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2` +
+      `&lat=${encodeURIComponent(lat.toFixed(6))}&lon=${encodeURIComponent(lon.toFixed(6))}&zoom=18&addressdetails=1`;
+
+    try {
+      const resp = await fetch(url, {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": NOMINATIM_USER_AGENT,
+        },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!resp.ok) {
+        throw new Error(`Nominatim HTTP ${resp.status}`);
+      }
+      const data = (await resp.json()) as {
+        display_name?: string;
+        address?: {
+          road?: string;
+          pedestrian?: string;
+          suburb?: string;
+          neighbourhood?: string;
+          city_district?: string;
+        };
+      };
+      const addr = data.address ?? {};
+      const road = addr.road || addr.pedestrian || localRoad.name;
+      const neighbourhood = addr.neighbourhood || addr.suburb || addr.city_district || null;
+      const res: GeocodeResult = {
+        lat,
+        lon,
+        road,
+        neighbourhood,
+        display_name: data.display_name ?? null,
+        source: "osm-nominatim-live",
+      };
+      geocodeCache.set(key, res);
+      return res;
+    } catch (err) {
+      return {
+        lat,
+        lon,
+        road: localRoad.name,
+        neighbourhood: null,
+        display_name: null,
+        source: "local-pilot-fallback",
+        fallback_reason: err instanceof Error ? err.message : "nominatim_unavailable",
+      };
+    }
+  });
+
+  nominatimQueue = task.catch(() => undefined);
+  return task;
+}
+
+export interface SearchPlaceResult {
+  name: string;
+  lat: number;
+  lon: number;
+  type: string;
+  source: "osm-nominatim-live" | "osm-nominatim-cached" | "local-pilot-fallback";
+}
+
+const searchCache = new Map<string, SearchPlaceResult[]>();
+
+export async function searchCivicPlaces(rawQuery: string): Promise<SearchPlaceResult[]> {
+  const q = rawQuery.trim();
+  if (q.length < 2 || q.length > 100) {
+    throw new ValidationError("query_invalid", "Search query must be 2 to 100 characters.");
+  }
+  const cacheKey = q.toLowerCase();
+  const cached = searchCache.get(cacheKey);
+  if (cached) {
+    return cached.map((item) => ({ ...item, source: "osm-nominatim-cached" as const }));
+  }
+
+  const localMatches: SearchPlaceResult[] = [];
+  for (const poi of POIS) {
+    if (poi.name.toLowerCase().includes(cacheKey) || poi.kind.toLowerCase().includes(cacheKey)) {
+      localMatches.push({
+        name: poi.name,
+        lat: poi.lat,
+        lon: poi.lon,
+        type: poi.kind,
+        source: "local-pilot-fallback",
+      });
+    }
+  }
+  for (const r of ROADS) {
+    if (r.name.toLowerCase().includes(cacheKey) && r.line.length > 0) {
+      const mid = r.line[Math.floor(r.line.length / 2)];
+      localMatches.push({
+        name: r.name,
+        lat: mid[0],
+        lon: mid[1],
+        type: `${r.class} road`,
+        source: "local-pilot-fallback",
+      });
+    }
+  }
+
+  const task = nominatimQueue.then(async (): Promise<SearchPlaceResult[]> => {
+    const elapsed = Date.now() - lastNominatimRequestAt;
+    if (elapsed < NOMINATIM_MIN_INTERVAL_MS) {
+      await new Promise((r) => setTimeout(r, NOMINATIM_MIN_INTERVAL_MS - elapsed));
+    }
+    lastNominatimRequestAt = Date.now();
+
+    const url =
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5` +
+      `&viewbox=72.42,23.16,72.72,22.90&bounded=0` +
+      `&q=${encodeURIComponent(q + ", Ahmedabad")}`;
+    try {
+      const resp = await fetch(url, {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": NOMINATIM_USER_AGENT,
+        },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!resp.ok) {
+        throw new Error(`Nominatim HTTP ${resp.status}`);
+      }
+      const rows = (await resp.json()) as Array<{
+        display_name?: string;
+        lat?: string;
+        lon?: string;
+        type?: string;
+      }>;
+      const mapped: SearchPlaceResult[] = rows
+        .map((row) => ({
+          name: String(row.display_name ?? "").split(",").slice(0, 3).join(","),
+          lat: Number(row.lat),
+          lon: Number(row.lon),
+          type: String(row.type ?? "place"),
+          source: "osm-nominatim-live" as const,
+        }))
+        .filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lon) && x.name.length > 0);
+
+      const combined = mapped.length > 0 ? mapped : localMatches;
+      if (mapped.length > 0) {
+        searchCache.set(cacheKey, mapped);
+      }
+      return combined.slice(0, 6);
+    } catch {
+      return localMatches.slice(0, 6);
+    }
+  });
+
+  nominatimQueue = task.catch(() => undefined);
+  return task;
+}
+
+export function getFreeApiCatalogStatus() {
+  return {
+    free_zero_key_apis: [
+      {
+        name: "Open-Meteo Forecast",
+        tier: "free",
+        auth_type: "none",
+        endpoint: "https://api.open-meteo.com/v1/forecast",
+        role: "Live Ahmedabad precipitation and monsoon surface-risk context",
+        cached_ttl_seconds: WEATHER_TTL_MS / 1000,
+      },
+      {
+        name: "OpenStreetMap Nominatim",
+        tier: "free",
+        auth_type: "none",
+        endpoint: "https://nominatim.openstreetmap.org/reverse",
+        role: "Reverse geocoding street names for citizen reports (1 req/s rate-limited)",
+        rate_limit: "1 req/1.1s + grid cache",
+      },
+    ],
+    optional_freemium_providers: [
+      {
+        name: "Google Gemini API (gemini-4-hydrogen)",
+        env_var: "GEMINI_API_KEY",
+        configured: Boolean(process.env.GEMINI_API_KEY),
+        role: "Stage-2 multimodal second opinion for borderline pothole reports",
+      },
+      {
+        name: "Hugging Face Inference",
+        env_var: "HF_SECRET_TOKEN2 / HF_API_TOKEN",
+        configured: Boolean(process.env.HF_SECRET_TOKEN2?.trim() || process.env.HF_API_TOKEN?.trim()),
+        model: getResolvedHfVisionModel().model,
+        role: "Open-weights Stage-2 image classification fallback",
+      },
+      {
+        name: "CARTO Basemaps (Dark Atlas, Voyager & Vector Style)",
+        env_var: "CARTO_API_KEY",
+        configured: Boolean(process.env.CARTO_API_KEY?.trim()),
+        role: "Authenticated CARTO raster/vector map tiles (5,000,000 free requests/month via /api/v1/map/* proxy)",
+      },
+    ],
+  };
+}

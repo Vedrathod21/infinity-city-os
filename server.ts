@@ -1,14 +1,27 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express, { NextFunction, Request, Response } from "express";
 import multer from "multer";
+import sharp from "sharp";
 import * as cityData from "./src/cityData.ts";
+import { getAhmedabadWeather, getFreeApiCatalogStatus, reverseGeocodeCivic, searchCivicPlaces } from "./src/civicContext.ts";
 import { AuthError, ICOSError, ValidationError } from "./src/errors.ts";
-import { toOpen311 } from "./src/federation.ts";
+import { toOpen311, verifyFederationBundle } from "./src/federation.ts";
+import type { SignedFederationBundle } from "./src/federation.ts";
+import { getMultiModelArchitectureSummary, probeFreeTierProviders } from "./src/multiModel.ts";
 import { makeToken, requireRole, verifyToken } from "./src/security.ts";
 import type { Identity, Role } from "./src/security.ts";
 import { CityNode } from "./src/service.ts";
+
+if (fs.existsSync(".env") && typeof process.loadEnvFile === "function") {
+  try {
+    process.loadEnvFile(".env");
+  } catch {
+    // ignore malformed .env and rely on environment variables
+  }
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.join(__dirname, "public");
@@ -55,6 +68,7 @@ app.get("/report", (_req, res) => {
 });
 
 app.use("/static", express.static(WEB_DIR));
+app.use("/vendor/leaflet", express.static(path.join(__dirname, "node_modules", "leaflet", "dist")));
 
 // ---- auth (dev only) -------------------------------------------------------
 if (DEV) {
@@ -84,6 +98,145 @@ app.get("/api/v1/city/layers", (_req, res) => {
   res.json(cityData.layers());
 });
 
+app.get("/api/v1/city/weather", async (_req, res, next) => {
+  try {
+    res.json(await getAhmedabadWeather());
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get("/api/v1/city/geocode", async (req, res, next) => {
+  try {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+      throw new ValidationError("coordinates_invalid", "coordinates_invalid");
+    }
+    res.json(await reverseGeocodeCivic(lat, lon));
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get("/api/v1/city/search", async (req, res, next) => {
+  try {
+    const q = typeof req.query.q === "string" ? req.query.q : "";
+    res.json(await searchCivicPlaces(q));
+  } catch (err) {
+    next(err);
+  }
+});
+
+const ALLOWED_CARTO_RASTER_STYLES = new Set(["dark_all", "voyager", "positron"]);
+const ALLOWED_CARTO_GL_STYLES = new Set(["voyager-gl-style", "dark-matter-gl-style", "positron-gl-style"]);
+
+app.get("/api/v1/map/tiles/:style/:z/:x/:y", async (req, res, next) => {
+  try {
+    const style = String(req.params.style || "");
+    if (!ALLOWED_CARTO_RASTER_STYLES.has(style)) {
+      throw new ValidationError("tile_style_invalid", "Unsupported basemap tile style.");
+    }
+    const z = Number(req.params.z);
+    const x = Number(req.params.x);
+    const yRaw = String(req.params.y || "").replace(/\.png$/i, "");
+    const y = Number(yRaw);
+    const maxCoord = Number.isInteger(z) && z >= 0 && z <= 20 ? 2 ** z : -1;
+    if (
+      !Number.isInteger(z) ||
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      z < 0 ||
+      z > 20 ||
+      x < 0 ||
+      y < 0 ||
+      x >= maxCoord ||
+      y >= maxCoord
+    ) {
+      throw new ValidationError("tile_coords_invalid", "Invalid map tile coordinates.");
+    }
+
+    const cartoKey = process.env.CARTO_API_KEY?.trim();
+    const upstream =
+      `https://basemaps.cartocdn.com/rastertiles/${style}/${z}/${x}/${y}.png` +
+      (cartoKey ? `?key=${encodeURIComponent(cartoKey)}` : "");
+
+    const tileResp = await fetch(upstream, {
+      headers: { Accept: "image/png" },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!tileResp.ok) {
+      res.status(tileResp.status).json({ error: "tile_upstream_error" });
+      return;
+    }
+    const buf = Buffer.from(await tileResp.arrayBuffer());
+    res.setHeader("Content-Type", tileResp.headers.get("content-type") || "image/png");
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.send(buf);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get("/api/v1/map/styles/:style", async (req, res, next) => {
+  try {
+    const style = String(req.params.style || "").replace(/\.json$/i, "");
+    if (!ALLOWED_CARTO_GL_STYLES.has(style)) {
+      throw new ValidationError("style_invalid", "Unsupported vector basemap style.");
+    }
+    const cartoKey = process.env.CARTO_API_KEY?.trim();
+    const upstream =
+      `https://basemaps.cartocdn.com/gl/${style}/style.json` +
+      (cartoKey ? `?key=${encodeURIComponent(cartoKey)}` : "");
+    const styleResp = await fetch(upstream, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!styleResp.ok) {
+      res.status(styleResp.status).json({ error: "style_upstream_error" });
+      return;
+    }
+    const rawText = await styleResp.text();
+    const sanitized = rawText.replace(/([?&])key=[^"&]+/g, "");
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.send(sanitized);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get("/api/v1/intelligence/stack", (_req, res) => {
+  res.json({
+    multi_model: getMultiModelArchitectureSummary(),
+    apis: getFreeApiCatalogStatus(),
+  });
+});
+
+app.post("/api/v1/intelligence/probe", async (req, res, next) => {
+  try {
+    const body = (req.body ?? {}) as { run_vision_test?: unknown };
+    let sampleJpeg: Buffer | undefined;
+    if (body.run_vision_test === true) {
+      const w = 160;
+      const h = 120;
+      const raw = Buffer.alloc(w * h * 3, 132);
+      for (let y = 35; y < 85; y++) {
+        for (let x = 45; x < 115; x++) {
+          const i = (y * w + x) * 3;
+          raw[i] = 42;
+          raw[i + 1] = 42;
+          raw[i + 2] = 42;
+        }
+      }
+      sampleJpeg = await sharp(raw, { raw: { width: w, height: h, channels: 3 } }).jpeg({ quality: 85 }).toBuffer();
+    }
+    res.json(await probeFreeTierProviders(sampleJpeg));
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.get("/api/v1/stats", (_req, res) => {
   res.json(node.stats());
 });
@@ -95,6 +248,16 @@ app.get("/api/v1/open-data/problems.geojson", (req, res) => {
 
 app.get("/api/v1/open311/requests", (_req, res) => {
   res.json(node.listProblems().map((p) => toOpen311(node.nodeId, node.publicView(p))));
+});
+
+app.get("/api/v1/federation/bundle", (req, res) => {
+  const status = typeof req.query.status === "string" ? req.query.status : null;
+  res.json(node.exportSignedBundle(status));
+});
+
+app.post("/api/v1/federation/verify", (req, res) => {
+  const bundle = req.body as SignedFederationBundle;
+  res.json(verifyFederationBundle(bundle));
 });
 
 app.get("/api/v1/audit/verify", (_req, res) => {

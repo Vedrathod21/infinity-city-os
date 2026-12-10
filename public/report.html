@@ -3,58 +3,162 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Report a pothole — Infinity City OS</title>
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500&family=IBM+Plex+Mono:wght@400&family=Manrope:wght@300;400;500&family=Space+Grotesk:wght@400;500&display=swap" rel="stylesheet">
+<title>Report Defect — Infinity City OS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="/static/tokens.css">
 <style>
-  main { max-width: 560px; margin: 0 auto; padding: 48px 20px 80px; }
+  main { max-width: 720px; margin: 0 auto; padding: 36px 20px 80px; }
   .step { padding: 22px; margin-top: 16px; }
-  .step h3 { font-family: var(--cd-heading); font-weight: 400; font-size: 26px; margin: 4px 0 12px; color: var(--cd-ivory); }
-  #preview { width: 100%; border-radius: 10px; margin-top: 12px; display: none; }
-  #out { white-space: pre-wrap; font-family: var(--cd-label); font-size: 12px; line-height: 1.7; }
-  .ok { color: var(--cd-gold); } .bad { color: #e7b7a6; }
+  .step h3 { font-family: var(--cd-heading); font-weight: 400; font-size: 26px; margin: 4px 0 10px; color: var(--cd-ivory); }
+  #preview { width: 100%; max-height: 320px; object-fit: cover; border-radius: 8px; margin-top: 12px; display: none; border: 1px solid var(--cd-border); }
+  #miniMap { width: 100%; height: 220px; border-radius: 8px; margin-top: 14px; border: 1px solid var(--cd-border); background: #050914; }
+  #out { white-space: pre-wrap; font-family: var(--cd-mono); font-size: 12px; line-height: 1.7; margin-top: 14px; }
+  .ok { color: var(--cd-gold); }
+  .bad { color: #e7b7a6; }
 </style>
 </head>
 <body>
-<header class="hdr"><div class="wrap"><a class="wordmark" href="/">CLOUD DYNASTY<small>INFINITY CITY OS</small></a><nav><a href="/">Dashboard</a></nav></div></header>
-<main>
-  <div class="label">Citizen report · pilot area</div>
-  <h1 class="h2" style="margin-top:10px">Report a <em>pothole</em></h1>
-  <p style="color:var(--cd-muted)">Stand about 1–1.5 m from the pothole, keep the whole hole in the frame, and hold still. Your location is used only to place the report on the map; the photo's hidden metadata is removed on upload.</p>
+<header class="hdr">
+  <div class="wrap">
+    <a class="wordmark" href="/">Infinity City OS</a>
+    <nav aria-label="Primary">
+      <a href="/#map-sec">Map Explorer</a>
+      <a href="/#priorities">Priority Queue</a>
+      <a href="/#models">Model Stack</a>
+      <a href="/report">Report Defect</a>
+    </nav>
+    <div class="hdr-action">
+      <a class="btn-ghost" href="/">Back to Map</a>
+    </div>
+  </div>
+</header>
 
-  <div class="card step"><div class="label">Step 1</div><h3>Photograph it</h3>
-    <input id="photo" type="file" accept="image/*" capture="environment" aria-label="Take or choose a photo"><img id="preview" alt="Preview of your photo"></div>
-  <div class="card step"><div class="label">Step 2</div><h3>Share location</h3>
-    <button class="btn" id="geo" type="button">Use my location</button><p id="geoout" class="label" style="margin-top:12px">Not shared yet</p></div>
-  <div class="card step"><div class="label">Step 3</div><h3>Submit</h3>
-    <label class="label" for="token">Access token (pilot)</label><input id="token" placeholder="paste pilot token" autocomplete="off">
-    <p style="margin:16px 0 0"><button class="btn" id="send" type="button" disabled>Send report</button></p>
-    <div id="out" style="margin-top:14px" aria-live="polite"></div></div>
-  <p class="label" style="margin-top:22px;line-height:1.8">Your report is an AI-assisted observation until others or a field verifier confirm it. Offline queueing is on the roadmap (not in this prototype).</p>
+<main>
+  <div class="meta-line">Citizen Observation · Ahmedabad Pilot Corridor</div>
+  <h1 class="h2" style="margin-top:8px">Report a <em>road defect</em></h1>
+  <p style="color:var(--cd-muted);margin:10px 0 0">Stand 1–1.5 m from the pothole, keep the full cavity in frame, and hold steady. Hidden photo EXIF metadata is stripped on upload before multi-model verification.</p>
+
+  <section class="panel step" style="padding-top:22px">
+    <div class="meta-line">Step 1 · Capture Observation</div>
+    <h3>Photograph defect</h3>
+    <input id="photo" type="file" accept="image/*" capture="environment" aria-label="Take or choose a photo">
+    <img id="preview" alt="Preview of your uploaded defect photo" referrerPolicy="no-referrer">
+  </section>
+
+  <section class="panel step" style="padding-top:22px">
+    <div class="meta-line">Step 2 · Live Geospatial Lock</div>
+    <h3>Anchor live GPS position</h3>
+    <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
+      <button class="btn" id="geo" type="button">Acquire Live GPS</button>
+      <span id="geoout" class="meta-line">Not shared yet</span>
+    </div>
+    <div id="miniMap" aria-label="Live location preview map"></div>
+  </section>
+
+  <section class="panel step" style="padding-top:22px">
+    <div class="meta-line">Step 3 · Submit to City Node</div>
+    <h3>Verify &amp; dispatch</h3>
+    <label class="meta-line" for="token" style="display:block;margin-bottom:6px">Pilot Bearer Token</label>
+    <input id="token" placeholder="Paste citizen bearer token" autocomplete="off">
+    <div style="margin-top:16px">
+      <button class="btn" id="send" type="button" disabled>Send Observation</button>
+    </div>
+    <div id="out" aria-live="polite"></div>
+  </section>
+
+  <p class="meta-line" style="margin-top:20px;line-height:1.7">Reports enter as AI-screened observations until corroborated by a second citizen or independent field verifier.</p>
 </main>
+
+<script src="/vendor/leaflet/leaflet.js"></script>
 <script>
 (function () {
-  let pos = null; const $ = (id) => document.getElementById(id);
+  let pos = null;
+  let pin = null;
+  const $ = (id) => document.getElementById(id);
+
+  const miniMap = L.map("miniMap", { zoomControl: true }).setView([23.039, 72.560], 15);
+  L.tileLayer("/api/v1/map/tiles/dark_all/{z}/{x}/{y}.png", {
+    attribution: "&copy; OpenStreetMap &copy; CARTO",
+    maxZoom: 19,
+  }).addTo(miniMap);
+
   const ready = () => { $("send").disabled = !($("photo").files[0] && pos); };
-  $("photo").addEventListener("change", () => { const f = $("photo").files[0]; if (f) { $("preview").src = URL.createObjectURL(f); $("preview").style.display = "block"; } ready(); });
-  $("geo").addEventListener("click", () => {
-    if (!navigator.geolocation) { $("geoout").textContent = "Geolocation not supported on this device."; return; }
-    $("geoout").textContent = "Locating…";
-    navigator.geolocation.getCurrentPosition((p) => { pos = p.coords; $("geoout").textContent = `±${Math.round(pos.accuracy)} m accuracy · ${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)}`; ready(); },
-      (e) => { $("geoout").textContent = "Could not get location: " + e.message; }, { enableHighAccuracy: true, timeout: 15000 });
+
+  $("photo").addEventListener("change", () => {
+    const f = $("photo").files[0];
+    if (f) {
+      $("preview").src = URL.createObjectURL(f);
+      $("preview").style.display = "block";
+    }
+    ready();
   });
+
+  $("geo").addEventListener("click", () => {
+    if (!navigator.geolocation) {
+      $("geoout").textContent = "Geolocation not supported on this device.";
+      return;
+    }
+    $("geoout").textContent = "Acquiring GPS…";
+    navigator.geolocation.getCurrentPosition(async (p) => {
+      pos = p.coords;
+      $("geoout").textContent = `${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)} (±${Math.round(pos.accuracy)} m)`;
+      if (pin) miniMap.removeLayer(pin);
+      pin = L.circleMarker([pos.latitude, pos.longitude], {
+        radius: 9,
+        color: "#F4F3EF",
+        weight: 2.5,
+        fillColor: "#C8A96B",
+        fillOpacity: 1,
+      }).addTo(miniMap);
+      miniMap.setView([pos.latitude, pos.longitude], 16);
+      ready();
+      try {
+        const g = await fetch(`/api/v1/city/geocode?lat=${encodeURIComponent(pos.latitude)}&lon=${encodeURIComponent(pos.longitude)}`).then((r) => r.json());
+        if (g && g.road) {
+          const area = g.neighbourhood ? ` (${g.neighbourhood})` : "";
+          $("geoout").textContent += ` · ${g.road}${area}`;
+        }
+      } catch {}
+    }, (e) => {
+      $("geoout").textContent = "Could not get location: " + e.message;
+    }, { enableHighAccuracy: true, timeout: 15000 });
+  });
+
   $("send").addEventListener("click", async () => {
-    const fd = new FormData(); fd.append("image", $("photo").files[0]); fd.append("lat", pos.latitude); fd.append("lon", pos.longitude);
-    fd.append("accuracy_m", pos.accuracy); fd.append("captured_at", Date.now() / 1000); fd.append("device_id", "web");
-    $("out").textContent = "Sending…";
+    const fd = new FormData();
+    fd.append("image", $("photo").files[0]);
+    fd.append("lat", pos.latitude);
+    fd.append("lon", pos.longitude);
+    fd.append("accuracy_m", pos.accuracy);
+    fd.append("captured_at", Date.now() / 1000);
+    fd.append("device_id", "web");
+    $("out").textContent = "Screening photo & anchoring location…";
     try {
-      const r = await fetch("/api/v1/reports", { method: "POST", headers: { Authorization: "Bearer " + $("token").value.trim() }, body: fd });
+      const r = await fetch("/api/v1/reports", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + $("token").value.trim() },
+        body: fd,
+      });
       const j = await r.json();
-      if (!r.ok) { $("out").innerHTML = `<span class="bad"></span>`; $("out").firstChild.textContent = `Error: ${j.error || r.status}`; return; }
-      const t = j.decision === "accepted" ? `Accepted — ${j.new_problem ? "new problem " : "joined existing problem "}${j.problem_id}`
-        : j.decision === "needs_review" ? "Received — an officer will review this photo." : `Not accepted: ${(j.reasons || []).join(", ")}`;
-      $("out").innerHTML = `<span class="${j.decision === "rejected" ? "bad" : "ok"}"></span>`; $("out").firstChild.textContent = t;
-    } catch (e) { $("out").textContent = "Network error: " + e.message; }
+      if (!r.ok) {
+        $("out").innerHTML = `<span class="bad"></span>`;
+        $("out").firstChild.textContent = `Error: ${j.error || r.status}`;
+        return;
+      }
+      const chain = j.ensemble && Array.isArray(j.ensemble.model_chain) ? ` [${j.ensemble.model_chain.join(" -> ")}]` : "";
+      const t = j.decision === "accepted"
+        ? `Accepted — ${j.new_problem ? "new problem " : "joined existing problem "}${j.problem_id}${chain}`
+        : j.decision === "needs_review"
+          ? `Received — queued for officer review.${chain}`
+          : `Not accepted: ${(j.reasons || []).join(", ")}`;
+      $("out").innerHTML = `<span class="${j.decision === "rejected" ? "bad" : "ok"}"></span>`;
+      $("out").firstChild.textContent = t;
+    } catch (e) {
+      $("out").textContent = "Network error: " + e.message;
+    }
   });
 })();
 </script>
