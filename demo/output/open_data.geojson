@@ -1,0 +1,422 @@
+{
+ "type": "FeatureCollection",
+ "node": "ICOS-AMD-PILOT",
+ "features": [
+  {
+   "type": "Feature",
+   "id": "P-000010",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.56014,
+     23.03783
+    ]
+   },
+   "properties": {
+    "id": "P-000010",
+    "category": "pothole",
+    "status": "ASSIGNED",
+    "severity": "critical",
+    "priority": 73.79,
+    "trust": "CONFIRMED",
+    "trust_basis": "multiple_independent_reporters",
+    "n_reporters": 3,
+    "first_seen": 1800411522.2384515,
+    "last_seen": 1800694362.8427625,
+    "road": "Arterial-1 (illustrative)",
+    "verification_basis": null,
+    "reopened_count": 0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000012",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.56007,
+     23.04212
+    ]
+   },
+   "properties": {
+    "id": "P-000012",
+    "category": "pothole",
+    "status": "VERIFIED_COMPLETE",
+    "severity": "critical",
+    "priority": 70.22,
+    "trust": "CONFIRMED",
+    "trust_basis": "multiple_independent_reporters",
+    "n_reporters": 3,
+    "first_seen": 1800488603.2977736,
+    "last_seen": 1800515691.3843575,
+    "road": "Arterial-1 (illustrative)",
+    "verification_basis": "field_verifier",
+    "reopened_count": 0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000005",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.56328,
+     23.03953
+    ]
+   },
+   "properties": {
+    "id": "P-000005",
+    "category": "pothole",
+    "status": "VERIFIED_COMPLETE",
+    "severity": "critical",
+    "priority": 69.18,
+    "trust": "UNVERIFIED",
+    "trust_basis": null,
+    "n_reporters": 1,
+    "first_seen": 1800142312.7865734,
+    "last_seen": 1800142312.7865734,
+    "road": "Arterial-2 (illustrative)",
+    "verification_basis": "field_verifier",
+    "reopened_count": 0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000015",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.55877,
+     23.03931
+    ]
+   },
+   "properties": {
+    "id": "P-000015",
+    "category": "pothole",
+    "status": "VERIFIED_COMPLETE",
+    "severity": "critical",
+    "priority": 69.03,
+    "trust": "UNVERIFIED",
+    "trust_basis": null,
+    "n_reporters": 1,
+    "first_seen": 1800691673.92264,
+    "last_seen": 1800691673.92264,
+    "road": "Arterial-2 (illustrative)",
+    "verification_basis": "field_verifier",
+    "reopened_count": 1
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000004",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.56008,
+     23.03588
+    ]
+   },
+   "properties": {
+    "id": "P-000004",
+    "category": "pothole",
+    "status": "VERIFIED_COMPLETE",
+    "severity": "critical",
+    "priority": 67.84,
+    "trust": "UNVERIFIED",
+    "trust_basis": null,
+    "n_reporters": 1,
+    "first_seen": 1800112453.1721096,
+    "last_seen": 1800112453.1721096,
+    "road": "Arterial-1 (illustrative)",
+    "verification_basis": "community_quorum",
+    "reopened_count": 0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000008",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.56285,
+     23.03561
+    ]
+   },
+   "properties": {
+    "id": "P-000008",
+    "category": "pothole",
+    "status": "REOPENED",
+    "severity": "critical",
+    "priority": 67.48,
+    "trust": "CONFIRMED",
+    "trust_basis": "multiple_independent_reporters",
+    "n_reporters": 2,
+    "first_seen": 1800285907.5206754,
+    "last_seen": 1800318319.1399004,
+    "road": "Collector-2 (illustrative)",
+    "verification_basis": null,
+    "reopened_count": 1
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000016",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.56007,
+     23.04212
+    ]
+   },
+   "properties": {
+    "id": "P-000016",
+    "category": "pothole",
+    "status": "OPEN",
+    "severity": "critical",
+    "priority": 66.4,
+    "trust": "UNVERIFIED",
+    "trust_basis": null,
+    "n_reporters": 1,
+    "first_seen": 1801555200.0,
+    "last_seen": 1801555200.0,
+    "road": "Arterial-1 (illustrative)",
+    "verification_basis": null,
+    "reopened_count": 0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000014",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.55947,
+     23.03924
+    ]
+   },
+   "properties": {
+    "id": "P-000014",
+    "category": "pothole",
+    "status": "REPAIR_CLAIMED",
+    "severity": "critical",
+    "priority": 65.84,
+    "trust": "UNVERIFIED",
+    "trust_basis": null,
+    "n_reporters": 1,
+    "first_seen": 1800672443.5807216,
+    "last_seen": 1800672443.5807216,
+    "road": "Arterial-2 (illustrative)",
+    "verification_basis": null,
+    "reopened_count": 0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000003",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.56188,
+     23.03612
+    ]
+   },
+   "properties": {
+    "id": "P-000003",
+    "category": "pothole",
+    "status": "REPAIR_CLAIMED",
+    "severity": "critical",
+    "priority": 64.99,
+    "trust": "CONFIRMED",
+    "trust_basis": "multiple_independent_reporters",
+    "n_reporters": 2,
+    "first_seen": 1800098658.83818,
+    "last_seen": 1800414737.9570296,
+    "road": "Collector-1 (illustrative)",
+    "verification_basis": null,
+    "reopened_count": 0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000002",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.55561,
+     23.03598
+    ]
+   },
+   "properties": {
+    "id": "P-000002",
+    "category": "pothole",
+    "status": "REPAIR_CLAIMED",
+    "severity": "critical",
+    "priority": 61.54,
+    "trust": "CONFIRMED",
+    "trust_basis": "multiple_independent_reporters",
+    "n_reporters": 3,
+    "first_seen": 1800072849.8393369,
+    "last_seen": 1800513505.7893536,
+    "road": "Collector-1 (illustrative)",
+    "verification_basis": null,
+    "reopened_count": 0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000011",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.56001,
+     23.04228
+    ]
+   },
+   "properties": {
+    "id": "P-000011",
+    "category": "pothole",
+    "status": "OPEN",
+    "severity": "high",
+    "priority": 60.52,
+    "trust": "UNVERIFIED",
+    "trust_basis": null,
+    "n_reporters": 1,
+    "first_seen": 1800465235.6266646,
+    "last_seen": 1800465235.6266646,
+    "road": "Arterial-1 (illustrative)",
+    "verification_basis": null,
+    "reopened_count": 0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000013",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.56117,
+     23.0361
+    ]
+   },
+   "properties": {
+    "id": "P-000013",
+    "category": "pothole",
+    "status": "REPAIR_CLAIMED",
+    "severity": "critical",
+    "priority": 60.03,
+    "trust": "CONFIRMED",
+    "trust_basis": "multiple_independent_reporters",
+    "n_reporters": 2,
+    "first_seen": 1800500966.9876714,
+    "last_seen": 1800542347.9545407,
+    "road": "Collector-1 (illustrative)",
+    "verification_basis": null,
+    "reopened_count": 0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000007",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.56176,
+     23.03941
+    ]
+   },
+   "properties": {
+    "id": "P-000007",
+    "category": "pothole",
+    "status": "OPEN",
+    "severity": "medium",
+    "priority": 57.01,
+    "trust": "CONFIRMED",
+    "trust_basis": "multiple_independent_reporters",
+    "n_reporters": 2,
+    "first_seen": 1800250010.4647038,
+    "last_seen": 1800761757.060067,
+    "road": "Arterial-2 (illustrative)",
+    "verification_basis": null,
+    "reopened_count": 0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000009",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.56367,
+     23.03591
+    ]
+   },
+   "properties": {
+    "id": "P-000009",
+    "category": "pothole",
+    "status": "OPEN",
+    "severity": "high",
+    "priority": 55.47,
+    "trust": "CONFIRMED",
+    "trust_basis": "multiple_independent_reporters",
+    "n_reporters": 3,
+    "first_seen": 1800328882.8444145,
+    "last_seen": 1800607590.1185482,
+    "road": "Collector-1 (illustrative)",
+    "verification_basis": null,
+    "reopened_count": 0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000006",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.5572,
+     23.03609
+    ]
+   },
+   "properties": {
+    "id": "P-000006",
+    "category": "pothole",
+    "status": "OPEN",
+    "severity": "high",
+    "priority": 52.53,
+    "trust": "CONFIRMED",
+    "trust_basis": "multiple_independent_reporters",
+    "n_reporters": 2,
+    "first_seen": 1800204262.5017688,
+    "last_seen": 1800602159.4588132,
+    "road": "Collector-1 (illustrative)",
+    "verification_basis": null,
+    "reopened_count": 0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "P-000001",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     72.5575,
+     23.03569
+    ]
+   },
+   "properties": {
+    "id": "P-000001",
+    "category": "pothole",
+    "status": "OPEN",
+    "severity": "high",
+    "priority": 36.36,
+    "trust": "CONFIRMED",
+    "trust_basis": "multiple_independent_reporters",
+    "n_reporters": 2,
+    "first_seen": 1800059373.6413789,
+    "last_seen": 1800735751.8794322,
+    "road": "Local-2 (illustrative)",
+    "verification_basis": null,
+    "reopened_count": 0
+   }
+  }
+ ]
+}

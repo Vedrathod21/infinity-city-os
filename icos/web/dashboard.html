@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Infinity City OS — Cloud Dynasty</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,400&family=IBM+Plex+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&family=Manrope:wght@300;400;500;600&family=Space+Grotesk:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/tokens.css">
+<style>
+  .hero { padding-top: 110px; }
+  .hero p.lead { max-width: 640px; font-size: 18px; color: var(--cd-muted); margin: 26px 0 34px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 18px; margin-top: 64px; }
+  .stat { padding: 26px 26px 22px; }
+  .stat .label { display: block; margin-top: 10px; }
+  .mapgrid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 22px; }
+  @media (max-width: 980px) { .mapgrid { grid-template-columns: 1fr; } }
+  #map { width: 100%; height: auto; display: block; border-radius: var(--cd-radius); background: #050914; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 14px 4px 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 8px; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+  .detail { padding: 26px; min-height: 280px; }
+  .detail h3 { font-family: var(--cd-heading); font-weight: 400; font-size: 34px; margin: 6px 0 10px; color: var(--cd-ivory); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; font-size: 14px; margin-top: 14px; }
+  .kv dt { color: var(--cd-muted); } .kv dd { margin: 0; color: var(--cd-silver); }
+  .bar { height: 5px; border-radius: 4px; background: #252F3D; margin-top: 4px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--cd-blue), var(--cd-gold)); }
+  .marker { cursor: pointer; transition: transform 300ms ease; transform-box: fill-box; transform-origin: center; }
+  .marker:hover, .marker:focus-visible { transform: scale(1.25); outline: none; }
+  .note { font-size: 12px; color: var(--cd-muted); margin-top: 22px; }
+  .light .note { color: #55627a; }
+  .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; margin-top: 30px; }
+  .light .card { padding: 24px; }
+  .light .card:hover { transform: translateY(-2px); border-color: #b9b5a6; }
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<header class="hdr"><div class="wrap">
+  <div class="mark">
+    <svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#D9E0E8"/><stop offset="1" stop-color="#C8A96B"/></linearGradient></defs>
+      <circle cx="20" cy="20" r="17" fill="none" stroke="url(#gg)" stroke-width="1.2"/>
+      <path d="M8 24c0-4 3-7 7-7 1-4 5-6 9-4 3 1 5 4 5 7 3 0 5 2 5 5" fill="none" stroke="url(#gg)" stroke-width="1.2" stroke-linecap="round"/>
+      <path d="M20 8v24M8 20h24" stroke="#AAB7C8" stroke-width=".6" opacity=".6"/></svg>
+    <div class="wordmark">CLOUD DYNASTY<small>INFINITY CITY OS</small></div>
+  </div>
+  <nav aria-label="Primary"><a href="#map-sec">Map</a><a href="#priorities">Priorities</a><a href="#light">Verified</a><a href="/report">Report</a></nav>
+</div></header>
+
+<main>
+<div class="wrap hero">
+  <div class="label" id="nodeLabel">INFINITY CITY OS · CITY NODE</div>
+  <h1 class="h1" style="margin-top:18px">Observe. Understand.<br><em>Prioritize. Improve.</em></h1>
+  <p class="lead">An open-source intelligence layer for cities. Citizen observations become verified, prioritised and accountable infrastructure repairs — each city runs its own node.</p>
+  <a class="btn" href="#map-sec">Enter the map</a>
+  <div class="stats" id="stats"></div>
+</div>
+
+<section id="map-sec"><div class="wrap">
+  <div class="sec-head"><span class="sec-no">01</span><div><div class="label">The Map</div><h2 class="h2">A city, <em>seen clearly</em></h2></div></div>
+  <div class="mapgrid">
+    <div class="card" style="padding:14px">
+      <svg id="map" role="img" aria-label="Map of reported potholes in the pilot area"></svg>
+      <div class="legend label" id="legend"></div>
+    </div>
+    <aside class="card detail" id="detail" aria-live="polite"><div class="label">Selected problem</div><p style="color:var(--cd-muted)">Select a marker to see its status, evidence level and the reasons behind its priority.</p></aside>
+  </div>
+  <p class="note" id="mapnote"></p>
+</div></section>
+
+<section id="priorities"><div class="wrap">
+  <div class="sec-head"><span class="sec-no">02</span><div><div class="label">The Priorities</div><h2 class="h2">What should be repaired <em>first</em></h2></div></div>
+  <div class="card" style="padding:10px 14px;overflow-x:auto"><table id="ptable"><thead><tr><th>#</th><th>Problem</th><th>Road</th><th>Status</th><th>Evidence</th><th>Priority</th><th>Why</th></tr></thead><tbody></tbody></table></div>
+  <p class="note">Priority = transparent weighted sum (initial, untuned weights) of severity, road importance, safety exposure, recurrence, evidence and age. Severity is an image-based estimate, not a physical measurement.</p>
+</div></section>
+
+<div class="light" id="light"><div class="wrap">
+  <div class="label">A different dimension · 05</div>
+  <h2 class="h2" style="margin-top:14px">Not everything extraordinary lives in darkness.<br><em>Some things are born in light.</em></h2>
+  <p style="max-width:640px;color:#33405a">Public accountability: repairs that were completed <b>and independently verified</b>, with who verified them.</p>
+  <div class="grid3" id="verified"></div>
+  <p class="note" id="lightnote"></p>
+</div></div>
+</main>
+
+<footer><div class="wrap">
+  <div class="mono-mega" aria-hidden="true">CLOUD DYNASTY</div>
+  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:30px">
+    <div class="label">Beyond Boundaries. Beyond Time.</div>
+    <div class="label" id="foot"></div>
+  </div>
+</div></footer>
+
+<script>
+(function () {
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const COLORS = { OPEN: "#C8A96B", REOPENED: "#C8A96B", ASSIGNED: "#5b8ccc", REPAIR_CLAIMED: "#AAB7C8", VERIFIED_COMPLETE: "#8f7bd1" };
+  const LABELS = { OPEN: "Open", REOPENED: "Reopened", ASSIGNED: "Assigned", REPAIR_CLAIMED: "Repair claimed", VERIFIED_COMPLETE: "Verified complete" };
+  const snap = window.ICOS_SNAPSHOT;
+
+  async function load() {
+    if (snap) return snap;
+    const [layers, problems, stats] = await Promise.all(
+      ["/api/v1/city/layers", "/api/v1/problems", "/api/v1/stats"].map((u) => fetch(u).then((r) => r.json())));
+    return { layers, problems, stats, details: {}, live: true };
+  }
+
+  function render(d) {
+    const { layers, problems, stats } = d;
+    const [minLat, minLon, maxLat, maxLon] = layers.bbox;
+    const W = 900, H = Math.round(W * (maxLat - minLat) / ((maxLon - minLon) * Math.cos(minLat * Math.PI / 180)));
+    const X = (lon) => ((lon - minLon) / (maxLon - minLon)) * W, Y = (lat) => ((maxLat - lat) / (maxLat - minLat)) * H;
+    const svg = document.getElementById("map");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    const wClass = { arterial: 7, collector: 5, local: 3, lane: 2 };
+    let s = `<defs><radialGradient id="glow"><stop offset="0" stop-color="#C8A96B" stop-opacity=".30"/><stop offset="1" stop-color="#C8A96B" stop-opacity="0"/></radialGradient></defs>`;
+    for (let i = 1; i < 10; i++) s += `<line x1="${W * i / 10}" y1="0" x2="${W * i / 10}" y2="${H}" stroke="#252F3D" stroke-width=".5" opacity=".5"/><line x1="0" y1="${H * i / 10}" x2="${W}" y2="${H * i / 10}" stroke="#252F3D" stroke-width=".5" opacity=".5"/>`;
+    layers.roads.forEach((r) => { s += `<polyline fill="none" stroke="#1d2a3d" stroke-width="${wClass[r.class] + 2}" stroke-linecap="round" points="${r.line.map((p) => X(p[1]) + "," + Y(p[0])).join(" ")}"/><polyline fill="none" stroke="#3a4a63" stroke-width="${wClass[r.class] - 1.5}" stroke-linecap="round" points="${r.line.map((p) => X(p[1]) + "," + Y(p[0])).join(" ")}"/>`; });
+    layers.pois.forEach((p) => { s += `<path d="M${X(p.lon)} ${Y(p.lat) - 9} l8 9 l-8 9 l-8 -9 z" fill="none" stroke="#D9E0E8" stroke-width="1.2" opacity=".8"><title>${esc(p.name)}</title></path>`; });
+    const active = problems.filter((p) => p.status !== "VERIFIED_COMPLETE");
+    active.forEach((p) => { s += `<circle cx="${X(p.lon)}" cy="${Y(p.lat)}" r="${28 + p.priority * 0.5}" fill="url(#glow)"/>`; });
+    problems.forEach((p) => {
+      const r = 6 + p.priority / 9, c = COLORS[p.status] || "#fff", confirmed = p.trust === "CONFIRMED";
+      s += `<g class="marker" tabindex="0" role="button" data-id="${esc(p.id)}" aria-label="${esc(p.id)} ${esc(LABELS[p.status])} priority ${p.priority}">
+        <circle cx="${X(p.lon)}" cy="${Y(p.lat)}" r="${r}" fill="${confirmed ? c : "#050914"}" stroke="${c}" stroke-width="2"${p.status === "REOPENED" ? ' stroke-dasharray="3 2"' : ""}/>
+        <title>${esc(p.id)} · ${esc(LABELS[p.status])} · priority ${p.priority}</title></g>`;
+    });
+    svg.innerHTML = s;
+    svg.querySelectorAll(".marker").forEach((g) => {
+      const open = () => showDetail(d, g.dataset.id);
+      g.addEventListener("click", open); g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+    });
+    document.getElementById("legend").innerHTML =
+      Object.keys(LABELS).map((k) => `<span><i class="dot" style="background:${COLORS[k]}"></i>${LABELS[k]}</span>`).join("") +
+      `<span><i class="dot" style="border:2px solid #C8A96B"></i>Unverified (AI only)</span><span><i class="dot" style="background:#C8A96B"></i>Confirmed</span>`;
+    document.getElementById("mapnote").textContent = layers.note || "";
+
+    const by = stats.problems_by_status || {}, rep = stats.reports_by_decision || {};
+    const tiles = [
+      [stats.problems_total || 0, "Problems mapped"], [rep.accepted || 0, "Accepted reports"],
+      [(by.VERIFIED_COMPLETE || 0), "Verified repairs"], [stats.audit && stats.audit.ok ? "✓" : "✗", "Audit chain intact"]];
+    document.getElementById("stats").innerHTML = tiles.map((t) => `<div class="card stat"><div class="num">${esc(t[0])}</div><span class="label">${esc(t[1])}</span></div>`).join("");
+    document.getElementById("nodeLabel").textContent = `INFINITY CITY OS · ${(stats.city || "").toUpperCase()} NODE · ${stats.node_id || ""}`;
+    document.getElementById("foot").textContent = `${stats.node_id || ""} · ${d.live ? "live" : "snapshot"}`;
+
+    const top = active.slice().sort((a, b) => b.priority - a.priority).slice(0, 10);
+    document.querySelector("#ptable tbody").innerHTML = top.map((p, i) => {
+      const det = (d.details || {})[p.id], why = det ? det.explanation.slice(0, 3).map(esc).join("<br>") : "";
+      return `<tr><td class="label">${i + 1}</td><td>${esc(p.id)}<br><span class="label">${esc(p.severity)}</span></td><td>${esc(p.road)}</td>
+        <td><span class="pill">${esc(LABELS[p.status])}</span></td><td><span class="pill">${p.trust === "CONFIRMED" ? "Confirmed" : "Unverified"}</span><br><span class="label">${p.n_reporters} reporter(s)</span></td>
+        <td style="min-width:110px"><b style="color:var(--cd-ivory);font-size:18px">${p.priority}</b><div class="bar"><i style="width:${Math.min(100, p.priority)}%"></i></div></td><td class="label" style="letter-spacing:.06em;text-transform:none">${why}</td></tr>`;
+    }).join("");
+
+    const done = problems.filter((p) => p.status === "VERIFIED_COMPLETE");
+    document.getElementById("verified").innerHTML = done.length ? done.map((p) =>
+      `<div class="card"><div class="label">${esc(p.id)} · ${esc(p.road)}</div><h3 style="font-family:var(--cd-heading);font-weight:400;font-size:28px;margin:10px 0 6px">Repair verified</h3>
+       <span class="pill">${p.verification_basis === "field_verifier" ? "Independent field verifier" : "Community quorum"}</span>
+       <p style="font-size:14px;color:#33405a;margin-bottom:0">Originally ${esc(p.severity)} severity, ${p.n_reporters} reporter(s).</p></div>`).join("")
+      : `<div class="card">No verified repairs yet.</div>`;
+    document.getElementById("lightnote").textContent = "Reports are AI-assisted observations until independently verified; this panel lists only repairs confirmed by an independent party.";
+  }
+
+  async function showDetail(d, id) {
+    const p = d.problems.find((x) => x.id === id);
+    let det = (d.details || {})[id];
+    if (!det && d.live) { try { det = (await fetch("/api/v1/problems/" + encodeURIComponent(id)).then((r) => r.json())).priority; } catch (e) {} }
+    const f = (det && det.factors) || {};
+    const bars = Object.keys(f).map((k) => `<div style="margin-top:8px"><span class="label">${esc(k.replace("_", " "))}</span><div class="bar"><i style="width:${Math.round(f[k] * 100)}%"></i></div></div>`).join("");
+    document.getElementById("detail").innerHTML = `<div class="label">${esc(p.id)} · ${esc(p.category)}</div><h3>${esc(LABELS[p.status])}</h3>
+      <dl class="kv"><dt>Priority</dt><dd>${p.priority} / 100 (${esc(det ? det.band : "")})</dd><dt>Severity</dt><dd>${esc(p.severity)} <span class="label">(image estimate)</span></dd>
+      <dt>Evidence</dt><dd>${p.trust === "CONFIRMED" ? "Confirmed — " + esc((p.trust_basis || "").replaceAll("_", " ")) : "Unverified — AI observation only"}</dd>
+      <dt>Reporters</dt><dd>${p.n_reporters}</dd><dt>Road</dt><dd>${esc(p.road)}</dd><dt>Reopened</dt><dd>${p.reopened_count}×</dd></dl>${bars}`;
+  }
+
+  window.addEventListener("scroll", () => {
+    const h = document.documentElement; document.getElementById("progress").style.width = (100 * h.scrollTop / Math.max(1, h.scrollHeight - h.clientHeight)) + "%";
+  }, { passive: true });
+
+  load().then(render).catch((e) => { document.getElementById("stats").innerHTML = `<div class="card stat">Could not load data: ${esc(e.message)}</div>`; });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Report a pothole — Infinity City OS</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500&family=IBM+Plex+Mono:wght@400&family=Manrope:wght@300;400;500&family=Space+Grotesk:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/tokens.css">
+<style>
+  main { max-width: 560px; margin: 0 auto; padding: 48px 20px 80px; }
+  .step { padding: 22px; margin-top: 16px; }
+  .step h3 { font-family: var(--cd-heading); font-weight: 400; font-size: 26px; margin: 4px 0 12px; color: var(--cd-ivory); }
+  #preview { width: 100%; border-radius: 10px; margin-top: 12px; display: none; }
+  #out { white-space: pre-wrap; font-family: var(--cd-label); font-size: 12px; line-height: 1.7; }
+  .ok { color: var(--cd-gold); } .bad { color: #e7b7a6; }
+</style>
+</head>
+<body>
+<header class="hdr"><div class="wrap"><a class="wordmark" href="/">CLOUD DYNASTY<small>INFINITY CITY OS</small></a><nav><a href="/">Dashboard</a></nav></div></header>
+<main>
+  <div class="label">Citizen report · pilot area</div>
+  <h1 class="h2" style="margin-top:10px">Report a <em>pothole</em></h1>
+  <p style="color:var(--cd-muted)">Stand about 1–1.5 m from the pothole, keep the whole hole in the frame, and hold still. Your location is used only to place the report on the map; the photo's hidden metadata is removed on upload.</p>
+
+  <div class="card step"><div class="label">Step 1</div><h3>Photograph it</h3>
+    <input id="photo" type="file" accept="image/*" capture="environment" aria-label="Take or choose a photo"><img id="preview" alt="Preview of your photo"></div>
+  <div class="card step"><div class="label">Step 2</div><h3>Share location</h3>
+    <button class="btn" id="geo" type="button">Use my location</button><p id="geoout" class="label" style="margin-top:12px">Not shared yet</p></div>
+  <div class="card step"><div class="label">Step 3</div><h3>Submit</h3>
+    <label class="label" for="token">Access token (pilot)</label><input id="token" placeholder="paste pilot token" autocomplete="off">
+    <p style="margin:16px 0 0"><button class="btn" id="send" type="button" disabled>Send report</button></p>
+    <div id="out" style="margin-top:14px" aria-live="polite"></div></div>
+  <p class="label" style="margin-top:22px;line-height:1.8">Your report is an AI-assisted observation until others or a field verifier confirm it. Offline queueing is on the roadmap (not in this prototype).</p>
+</main>
+<script>
+(function () {
+  let pos = null; const $ = (id) => document.getElementById(id);
+  const ready = () => { $("send").disabled = !($("photo").files[0] && pos); };
+  $("photo").addEventListener("change", () => { const f = $("photo").files[0]; if (f) { $("preview").src = URL.createObjectURL(f); $("preview").style.display = "block"; } ready(); });
+  $("geo").addEventListener("click", () => {
+    if (!navigator.geolocation) { $("geoout").textContent = "Geolocation not supported on this device."; return; }
+    $("geoout").textContent = "Locating…";
+    navigator.geolocation.getCurrentPosition((p) => { pos = p.coords; $("geoout").textContent = `±${Math.round(pos.accuracy)} m accuracy · ${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)}`; ready(); },
+      (e) => { $("geoout").textContent = "Could not get location: " + e.message; }, { enableHighAccuracy: true, timeout: 15000 });
+  });
+  $("send").addEventListener("click", async () => {
+    const fd = new FormData(); fd.append("image", $("photo").files[0]); fd.append("lat", pos.latitude); fd.append("lon", pos.longitude);
+    fd.append("accuracy_m", pos.accuracy); fd.append("captured_at", Date.now() / 1000); fd.append("device_id", "web");
+    $("out").textContent = "Sending…";
+    try {
+      const r = await fetch("/api/v1/reports", { method: "POST", headers: { Authorization: "Bearer " + $("token").value.trim() }, body: fd });
+      const j = await r.json();
+      if (!r.ok) { $("out").innerHTML = `<span class="bad"></span>`; $("out").firstChild.textContent = `Error: ${j.error || r.status}`; return; }
+      const t = j.decision === "accepted" ? `Accepted — ${j.new_problem ? "new problem " : "joined existing problem "}${j.problem_id}`
+        : j.decision === "needs_review" ? "Received — an officer will review this photo." : `Not accepted: ${(j.reasons || []).join(", ")}`;
+      $("out").innerHTML = `<span class="${j.decision === "rejected" ? "bad" : "ok"}"></span>`; $("out").firstChild.textContent = t;
+    } catch (e) { $("out").textContent = "Network error: " + e.message; }
+  });
+})();
+</script>
+</body>
+</html>

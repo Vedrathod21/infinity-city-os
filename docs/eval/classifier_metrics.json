@@ -1,0 +1,66 @@
+{
+  "data": "SYNTHETIC (procedurally generated, not real photographs)",
+  "n_train": 800,
+  "n_test": 400,
+  "rule_path_fraction_train": 0.1163,
+  "train": {
+    "accuracy": 0.9663,
+    "precision": 0.9794,
+    "recall": 0.9525,
+    "f1": 0.9658,
+    "confusion": {
+      "tp": 381,
+      "fp": 8,
+      "tn": 392,
+      "fn": 19
+    },
+    "per_kind_accuracy": {
+      "clean": 1.0,
+      "crack": 1.0,
+      "manhole": 0.9,
+      "patch": 1.0,
+      "pothole": 0.9525,
+      "shadow": 1.0
+    }
+  },
+  "test_heldout_synthetic": {
+    "accuracy": 0.9775,
+    "precision": 0.9751,
+    "recall": 0.98,
+    "f1": 0.9776,
+    "confusion": {
+      "tp": 196,
+      "fp": 5,
+      "tn": 195,
+      "fn": 4
+    },
+    "per_kind_accuracy": {
+      "clean": 1.0,
+      "crack": 1.0,
+      "manhole": 0.875,
+      "patch": 1.0,
+      "pothole": 0.98,
+      "shadow": 1.0
+    }
+  },
+  "feature_names": [
+    "area_ratio",
+    "solidity",
+    "circularity",
+    "edge_sharpness",
+    "depth",
+    "inner_texture",
+    "rim_delta",
+    "fill_extent"
+  ],
+  "coef": [
+    0.5605,
+    1.6506,
+    -0.1674,
+    -1.7603,
+    2.6896,
+    -0.8671,
+    5.4788,
+    -2.1432
+  ]
+}
