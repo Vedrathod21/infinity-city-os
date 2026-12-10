@@ -128,7 +128,7 @@ app.get("/api/v1/city/search", async (req, res, next) => {
   }
 });
 
-const ALLOWED_CARTO_RASTER_STYLES = new Set(["dark_all", "voyager", "positron"]);
+const ALLOWED_CARTO_RASTER_STYLES = new Set(["dark_all", "voyager", "light_all"]);
 const ALLOWED_CARTO_GL_STYLES = new Set(["voyager-gl-style", "dark-matter-gl-style", "positron-gl-style"]);
 const tileCache = new Map<string, { contentType: string; buf: Buffer }>();
 const MAX_TILE_CACHE = 600;
