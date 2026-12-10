@@ -80,8 +80,8 @@
   const $ = (id) => document.getElementById(id);
 
   const miniMap = L.map("miniMap", { zoomControl: true }).setView([23.039, 72.560], 15);
-  L.tileLayer("/api/v1/map/tiles/dark_all/{z}/{x}/{y}.png", {
-    attribution: "&copy; OpenStreetMap &copy; CARTO",
+  L.tileLayer("/api/v1/map/tiles/voyager/{z}/{x}/{y}{r}.png", {
+    attribution: "&copy; OpenStreetMap &copy; CARTO Voyager",
     maxZoom: 19,
   }).addTo(miniMap);
 

@@ -130,6 +130,8 @@ app.get("/api/v1/city/search", async (req, res, next) => {
 
 const ALLOWED_CARTO_RASTER_STYLES = new Set(["dark_all", "voyager", "positron"]);
 const ALLOWED_CARTO_GL_STYLES = new Set(["voyager-gl-style", "dark-matter-gl-style", "positron-gl-style"]);
+const tileCache = new Map<string, { contentType: string; buf: Buffer }>();
+const MAX_TILE_CACHE = 600;
 
 app.get("/api/v1/map/tiles/:style/:z/:x/:y", async (req, res, next) => {
   try {
@@ -139,8 +141,13 @@ app.get("/api/v1/map/tiles/:style/:z/:x/:y", async (req, res, next) => {
     }
     const z = Number(req.params.z);
     const x = Number(req.params.x);
-    const yRaw = String(req.params.y || "").replace(/\.png$/i, "");
-    const y = Number(yRaw);
+    const yParam = String(req.params.y || "");
+    const yMatch = yParam.match(/^(\d+)(@2x)?(?:\.png)?$/i);
+    if (!yMatch) {
+      throw new ValidationError("tile_coords_invalid", "Invalid map tile coordinates.");
+    }
+    const y = Number(yMatch[1]);
+    const retina = yMatch[2] ? "@2x" : "";
     const maxCoord = Number.isInteger(z) && z >= 0 && z <= 20 ? 2 ** z : -1;
     if (
       !Number.isInteger(z) ||
@@ -156,21 +163,46 @@ app.get("/api/v1/map/tiles/:style/:z/:x/:y", async (req, res, next) => {
       throw new ValidationError("tile_coords_invalid", "Invalid map tile coordinates.");
     }
 
-    const cartoKey = process.env.CARTO_API_KEY?.trim();
-    const upstream =
-      `https://basemaps.cartocdn.com/rastertiles/${style}/${z}/${x}/${y}.png` +
-      (cartoKey ? `?key=${encodeURIComponent(cartoKey)}` : "");
-
-    const tileResp = await fetch(upstream, {
-      headers: { Accept: "image/png" },
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!tileResp.ok) {
-      res.status(tileResp.status).json({ error: "tile_upstream_error" });
+    const cacheKey = `${style}/${z}/${x}/${y}${retina}`;
+    const cached = tileCache.get(cacheKey);
+    if (cached) {
+      res.setHeader("Content-Type", cached.contentType);
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.send(cached.buf);
       return;
     }
+
+    const cartoKey = process.env.CARTO_API_KEY?.trim();
+    const upstream =
+      `https://basemaps.cartocdn.com/rastertiles/${style}/${z}/${x}/${y}${retina}.png` +
+      (cartoKey ? `?key=${encodeURIComponent(cartoKey)}` : "");
+
+    let tileResp: globalThis.Response | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        tileResp = await fetch(upstream, {
+          headers: { Accept: "image/png" },
+          signal: AbortSignal.timeout(7000),
+        });
+        if (tileResp.ok) break;
+      } catch (err) {
+        if (attempt === 1) throw err;
+      }
+    }
+    if (!tileResp || !tileResp.ok) {
+      res.status(tileResp?.status || 502).json({ error: "tile_upstream_error" });
+      return;
+    }
+
     const buf = Buffer.from(await tileResp.arrayBuffer());
-    res.setHeader("Content-Type", tileResp.headers.get("content-type") || "image/png");
+    const contentType = tileResp.headers.get("content-type") || "image/png";
+    if (tileCache.size >= MAX_TILE_CACHE) {
+      const oldest = tileCache.keys().next().value;
+      if (oldest) tileCache.delete(oldest);
+    }
+    tileCache.set(cacheKey, { contentType, buf });
+
+    res.setHeader("Content-Type", contentType);
     res.setHeader("Cache-Control", "public, max-age=86400");
     res.send(buf);
   } catch (err) {

@@ -168,10 +168,13 @@
   #leafletMap {
     width: 100%;
     height: 600px;
-    background: #050914;
+    background: #0b1220;
+  }
+  #leafletMap.basemap-dark .leaflet-tile-pane {
+    filter: brightness(1.7) contrast(1.2);
   }
   .leaflet-container {
-    background: #050914;
+    background: #0b1220;
     font-family: var(--cd-body);
   }
   .leaflet-control-attribution {
@@ -403,8 +406,8 @@
             <button class="seg-btn" type="button" data-status="VERIFIED_COMPLETE">Verified</button>
           </div>
           <div class="seg-group" id="basemapSwitch" role="group" aria-label="Select map layer">
-            <button class="seg-btn active" type="button" data-layer="dark">Dark Atlas</button>
-            <button class="seg-btn" type="button" data-layer="voyager">CARTO Voyager</button>
+            <button class="seg-btn active" type="button" data-layer="voyager">CARTO Voyager</button>
+            <button class="seg-btn" type="button" data-layer="dark">Dark Atlas</button>
             <button class="seg-btn" type="button" data-layer="street">OSM Street</button>
             <button class="seg-btn" type="button" data-layer="satellite">Satellite</button>
           </div>
@@ -557,7 +560,7 @@
     queueQuery: "",
     queueSort: "priority",
     selectedId: null,
-    basemap: "dark",
+    basemap: "voyager",
     showCorridors: true,
     userLoc: { lat: 23.039, lon: 72.56, accuracy: null, isLive: false, street: "Ahmedabad Pilot Center" },
     watchId: null,
@@ -591,13 +594,13 @@
   }
 
   const TILES = {
-    dark: {
-      url: "/api/v1/map/tiles/dark_all/{z}/{x}/{y}.png",
-      attr: "&copy; OpenStreetMap &copy; CARTO (Authenticated)",
-    },
     voyager: {
-      url: "/api/v1/map/tiles/voyager/{z}/{x}/{y}.png",
+      url: "/api/v1/map/tiles/voyager/{z}/{x}/{y}{r}.png",
       attr: "&copy; OpenStreetMap &copy; CARTO Voyager",
+    },
+    dark: {
+      url: "/api/v1/map/tiles/dark_all/{z}/{x}/{y}{r}.png",
+      attr: "&copy; OpenStreetMap &copy; CARTO Dark Atlas",
     },
     street: {
       url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
@@ -635,8 +638,9 @@
     state.markerLayer = L.layerGroup().addTo(map);
     state.userLayer = L.layerGroup().addTo(map);
 
-    setBasemap("dark");
+    setBasemap("voyager");
     drawCorridors(layers);
+    setTimeout(() => map.invalidateSize(), 120);
   }
 
   function setBasemap(kind) {
@@ -645,8 +649,34 @@
     if (state.tileLayer) {
       state.map.removeLayer(state.tileLayer);
     }
-    const cfg = TILES[kind] || TILES.dark;
-    state.tileLayer = L.tileLayer(cfg.url, { attribution: cfg.attr, maxZoom: 19 }).addTo(state.map);
+    const mapEl = document.getElementById("leafletMap");
+    if (mapEl) mapEl.classList.toggle("basemap-dark", kind === "dark");
+
+    const cfg = TILES[kind] || TILES.voyager;
+    let loadedTiles = 0;
+    let errorTiles = 0;
+    state.tileLayer = L.tileLayer(cfg.url, {
+      attribution: cfg.attr,
+      maxZoom: 19,
+      maxNativeZoom: 19,
+    });
+    state.tileLayer.on("tileload", () => {
+      loadedTiles++;
+      if (loadedTiles === 1) {
+        const note = document.getElementById("mapnote");
+        if (note && state.data?.layers?.note) note.textContent = state.data.layers.note;
+      }
+    });
+    state.tileLayer.on("tileerror", () => {
+      errorTiles++;
+      if (errorTiles >= 3 && kind !== "street") {
+        const note = document.getElementById("mapnote");
+        if (note) note.textContent = "Tile layer delayed; switching fallback street map…";
+        setBasemap("street");
+      }
+    });
+    state.tileLayer.addTo(state.map);
+
     document.querySelectorAll("#basemapSwitch .seg-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.layer === kind);
     });

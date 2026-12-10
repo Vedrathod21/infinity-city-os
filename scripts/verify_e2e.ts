@@ -194,8 +194,9 @@ async function runLiveServerChecks() {
     "/api/v1/city/search?q=CG%20Road",
     "/api/v1/intelligence/stack",
     "/api/v1/federation/bundle",
-    "/api/v1/map/tiles/voyager/15/22990/14169.png",
-    "/api/v1/map/tiles/dark_all/15/22990/14169.png",
+    "/api/v1/map/tiles/voyager/16/45977/28456.png",
+    "/api/v1/map/tiles/voyager/16/45977/28456@2x.png",
+    "/api/v1/map/tiles/dark_all/16/45977/28456.png",
     "/api/v1/map/styles/voyager-gl-style",
   ];
   for (const ep of endpoints) {
