@@ -126,13 +126,14 @@ describe("SHA-256 Audit Chain & Ed25519 Federation Integrity", () => {
     const node = new CityNode(true);
     expect(node.verifyChain().ok).toBe(true);
 
+    const initialUpvotes = node.problemDetail("P-000016").upvotes;
     const beforeUp = node.upvoteProblem("P-000016", "citizen_up_1");
     expect(beforeUp.already_upvoted).toBe(false);
-    expect(beforeUp.problem.upvotes).toBe(2);
+    expect(beforeUp.problem.upvotes).toBe(initialUpvotes + 1);
 
     const dupUp = node.upvoteProblem("P-000016", "citizen_up_1");
     expect(dupUp.already_upvoted).toBe(true);
-    expect(dupUp.problem.upvotes).toBe(2);
+    expect(dupUp.problem.upvotes).toBe(initialUpvotes + 1);
 
     expect(node.verifyChain().ok).toBe(true);
     const bundle = node.exportSignedBundle();

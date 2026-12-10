@@ -32,6 +32,7 @@ import {
 import { buildOpenApiSpec } from "./src/openapi.ts";
 import {
   RateLimiter,
+  globalQuotaGuard,
   makeToken,
   requireRole,
   sybilAttestationHash,
@@ -72,6 +73,14 @@ const ALLOWED_CARTO_RASTER_STYLES = new Set(["dark_all", "voyager", "light_all"]
 const ALLOWED_CARTO_GL_STYLES = new Set(["voyager-gl-style", "dark-matter-gl-style", "positron-gl-style"]);
 const tileCache = new Map<string, { contentType: string; buf: Buffer }>();
 const MAX_TILE_CACHE = 600;
+const styleCache = new Map<string, { expiresAt: number; body: string }>();
+
+function envInt(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : fallback;
+}
 
 const CSP_POLICY = [
   "default-src 'self'",
@@ -94,7 +103,15 @@ function clientIp(req: Request): string {
 }
 
 export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: Buffer }) {
-  const dev = options?.dev ?? process.env.ICOS_DEV !== "0";
+  const isProd = process.env.NODE_ENV === "production";
+  const dev =
+    options?.dev ?? (process.env.ICOS_DEV === "0" ? false : process.env.ICOS_DEV === "1" ? true : !isProd);
+  if (isProd && dev && !process.env.VITEST) {
+    console.warn("[SECURITY] ICOS_DEV is enabled in production; /api/v1/auth/dev-token is exposed.");
+  }
+  if (isProd && !process.env.ICOS_SECRET && !process.env.VITEST) {
+    console.warn("[SECURITY] ICOS_SECRET is unset in production; using ephemeral random secret.");
+  }
   const node = options?.node ?? new CityNode(true);
   const secret = options?.secret ?? DEFAULT_SECRET;
   const metrics = new MetricsRegistry();
@@ -114,14 +131,19 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
 
   const upload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: 14 * 1024 * 1024 },
+    limits: { fileSize: 5 * 1024 * 1024 },
   });
 
   const ipReportLimiter = new RateLimiter(30, 900);
   const userReportLimiter = new RateLimiter(25, 900);
-  const ipTriageLimiter = new RateLimiter(30, 900);
-  const ipTokenLimiter = new RateLimiter(60, 900);
+  const ipTriageLimiter = new RateLimiter(8, 900);
+  const ipTokenLimiter = new RateLimiter(20, 900);
   const ipUpvoteLimiter = new RateLimiter(60, 900);
+  const ipProbeLimiter = new RateLimiter(5, 900);
+  const ipGeocodeLimiter = new RateLimiter(25, 900);
+  const ipSearchLimiter = new RateLimiter(30, 900);
+  const ipTileLimiter = new RateLimiter(240, 60);
+  const ipStyleLimiter = new RateLimiter(30, 900);
 
   function enforceRateLimit(limiter: RateLimiter, key: string, res: Response) {
     const now = node.clock();
@@ -309,7 +331,11 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
   });
 
   app.get("/api/v1/map/config", (_req, res) => {
-    const gmapsKey = getGoogleMapsApiKey();
+    const rawGmapsKey = getGoogleMapsApiKey();
+    const mapLoadCap = envInt("GOOGLE_MAPS_DAILY_MAP_LOADS_MAX", 1000);
+    const withinDailyCap =
+      Boolean(rawGmapsKey) && globalQuotaGuard.tryConsume("google_map_config", mapLoadCap);
+    const gmapsKey = withinDailyCap ? rawGmapsKey : null;
     res.json({
       google_maps_api_key: gmapsKey,
       map_id: "DEMO_MAP_ID",
@@ -368,6 +394,7 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
 
   app.get("/api/v1/city/geocode", async (req, res, next) => {
     try {
+      enforceRateLimit(ipGeocodeLimiter, `geo:${clientIp(req)}`, res);
       const lat = Number(req.query.lat);
       const lon = Number(req.query.lon);
       if (
@@ -388,6 +415,7 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
 
   app.get("/api/v1/city/search", async (req, res, next) => {
     try {
+      enforceRateLimit(ipSearchLimiter, `srch:${clientIp(req)}`, res);
       const q = typeof req.query.q === "string" ? req.query.q.slice(0, 120) : "";
       res.json(await searchCivicPlaces(q));
     } catch (err) {
@@ -395,8 +423,36 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
     }
   });
 
+  app.get("/api/v1/city/corridor", async (req, res, next) => {
+    try {
+      enforceRateLimit(ipSearchLimiter, `corr:${clientIp(req)}`, res);
+      const lat = Number(req.query.lat);
+      const lon = Number(req.query.lon);
+      if (
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lon) ||
+        lat < -90 ||
+        lat > 90 ||
+        lon < -180 ||
+        lon > 180
+      ) {
+        throw new ValidationError("coordinates_invalid", "coordinates_invalid");
+      }
+      const name =
+        typeof req.query.name === "string" && req.query.name.trim()
+          ? req.query.name.trim().slice(0, 140)
+          : `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+      const roadClass = typeof req.query.road_class === "string" ? req.query.road_class.trim() : undefined;
+      const weather = await getAhmedabadWeather().catch(() => null);
+      res.json(node.corridorTelemetry({ lat, lon, name, roadClass, weather }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.get("/api/v1/map/tiles/:style/:z/:x/:y", async (req, res, next) => {
     try {
+      enforceRateLimit(ipTileLimiter, `tile:${clientIp(req)}`, res);
       const style = String(req.params.style || "");
       if (!ALLOWED_CARTO_RASTER_STYLES.has(style)) {
         throw new ValidationError("tile_style_invalid", "Unsupported basemap tile style.");
@@ -440,7 +496,7 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
       let contentType = "image/png";
       let tileSource = "zero-key-fallback";
 
-      if (cartoKey) {
+      if (cartoKey && globalQuotaGuard.tryConsume("carto_tiles", envInt("CARTO_DAILY_MAX_TILES", 5000))) {
         const upstream = `https://basemaps.cartocdn.com/rastertiles/${style}/${z}/${x}/${y}${retina}.png?key=${encodeURIComponent(cartoKey)}`;
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
@@ -506,11 +562,23 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
 
   app.get("/api/v1/map/styles/:style", async (req, res, next) => {
     try {
+      enforceRateLimit(ipStyleLimiter, `style:${clientIp(req)}`, res);
       const style = String(req.params.style || "").replace(/\.json$/i, "");
       if (!ALLOWED_CARTO_GL_STYLES.has(style)) {
         throw new ValidationError("style_invalid", "Unsupported vector basemap style.");
       }
+      const cached = styleCache.get(style);
+      if (cached && Date.now() < cached.expiresAt) {
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.setHeader("Cache-Control", "public, max-age=3600");
+        res.send(cached.body);
+        return;
+      }
       const cartoKey = process.env.CARTO_API_KEY?.trim();
+      if (cartoKey && !globalQuotaGuard.tryConsume("carto_styles", envInt("CARTO_DAILY_MAX_STYLES", 300))) {
+        res.status(429).json({ error: "carto_style_daily_cap_reached" });
+        return;
+      }
       const upstream =
         `https://basemaps.cartocdn.com/gl/${style}/style.json` +
         (cartoKey ? `?key=${encodeURIComponent(cartoKey)}` : "");
@@ -524,6 +592,7 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
       }
       const rawText = await styleResp.text();
       const sanitized = rawText.replace(/([?&])key=[^"&]+/g, "");
+      styleCache.set(style, { expiresAt: Date.now() + 3600_000, body: sanitized });
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.setHeader("Cache-Control", "public, max-age=3600");
       res.send(sanitized);
@@ -536,14 +605,22 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
     res.json({
       multi_model: getMultiModelArchitectureSummary(),
       apis: getFreeApiCatalogStatus(),
+      daily_usage: globalQuotaGuard.snapshot(),
     });
   });
 
   app.post("/api/v1/intelligence/probe", async (req, res, next) => {
     try {
+      enforceRateLimit(ipProbeLimiter, `probe:${clientIp(req)}`, res);
+      if (!dev) {
+        await needAsync(req, "admin");
+      }
       const body = (req.body ?? {}) as { run_vision_test?: unknown };
       let sampleJpeg: Buffer | undefined;
-      if (body.run_vision_test === true) {
+      if (
+        body.run_vision_test === true &&
+        globalQuotaGuard.tryConsume("probe_vision_test", envInt("PROBE_VISION_DAILY_MAX", 15))
+      ) {
         const w = 160;
         const h = 120;
         const raw = Buffer.alloc(w * h * 3, 132);
@@ -722,6 +799,17 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
       if (!req.file) {
         throw new ValidationError("image_required", "image_required");
       }
+      let isSignedInCaller = false;
+      try {
+        await getIdentityAsync(req);
+        isSignedInCaller = true;
+      } catch (err) {
+        if (!(err instanceof AuthError)) throw err;
+      }
+      const allowAiPreview =
+        isSignedInCaller ||
+        globalQuotaGuard.tryConsume("triage_anon_ai", envInt("TRIAGE_DAILY_MAX_AI", 50));
+
       const parsed = parseWithSchema(triagePreviewSchema, req.body ?? {}, "triage_payload_invalid");
       const img = await decodeImage(req.file.buffer);
       const stage1 = await node.clf.predict(img);
@@ -730,7 +818,7 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
         note: parsed.note,
         categoryHint: parsed.category,
         emergencyHint: parsed.emergency,
-        forceMultimodal: true,
+        forceMultimodal: allowAiPreview,
       });
       res.json({
         label: ensemble.final_label,

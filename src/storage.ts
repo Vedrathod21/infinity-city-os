@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { globalQuotaGuard } from "./security.ts";
 
 export interface StorageConfig {
   driver: "local" | "s3";
@@ -7,6 +8,8 @@ export interface StorageConfig {
   region?: string;
   accessKeyId?: string;
   secretAccessKey?: string;
+  maxObjects?: number;
+  maxBytes?: number;
 }
 
 export interface StorageAdapter {
@@ -24,6 +27,13 @@ function hmacSha256(key: Buffer | string, msg: string): Buffer {
 
 function sha256Hex(msg: string): string {
   return crypto.createHash("sha256").update(msg, "utf8").digest("hex");
+}
+
+function envInt(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : fallback;
 }
 
 export function buildS3PresignedGetUrl(params: {
@@ -89,6 +99,9 @@ export class HybridObjectStorage implements StorageAdapter {
   private readonly buffers = new Map<string, Buffer>();
   private readonly config: StorageConfig;
   private readonly signingSecret: Buffer;
+  private readonly maxObjects: number;
+  private readonly maxBytes: number;
+  private totalBytes = 0;
 
   constructor(config?: Partial<StorageConfig>, signingSecret?: Buffer) {
     const endpoint = config?.endpoint ?? process.env.S3_ENDPOINT?.trim();
@@ -97,6 +110,10 @@ export class HybridObjectStorage implements StorageAdapter {
     const secretAccessKey = config?.secretAccessKey ?? process.env.S3_SECRET_ACCESS_KEY?.trim();
     const region = config?.region ?? (process.env.S3_REGION?.trim() || "us-east-1");
     const useS3 = Boolean(endpoint && bucket && accessKeyId && secretAccessKey);
+
+    this.maxObjects = Math.max(10, config?.maxObjects ?? envInt("STORAGE_MAX_OBJECTS", 400));
+    const maxMb = envInt("STORAGE_MAX_MEMORY_MB", 64);
+    this.maxBytes = Math.max(1024 * 1024, config?.maxBytes ?? maxMb * 1024 * 1024);
 
     this.driverName = useS3 ? "s3" : "local";
     this.config = {
@@ -110,14 +127,41 @@ export class HybridObjectStorage implements StorageAdapter {
     this.signingSecret = signingSecret ?? crypto.randomBytes(32);
   }
 
+  private evictIfNeeded(incomingBytes: number) {
+    while (
+      this.buffers.size > 0 &&
+      (this.buffers.size >= this.maxObjects || this.totalBytes + incomingBytes > this.maxBytes)
+    ) {
+      const oldestKey = this.buffers.keys().next().value;
+      if (!oldestKey) break;
+      const oldBuf = this.buffers.get(oldestKey);
+      if (oldBuf) {
+        this.totalBytes = Math.max(0, this.totalBytes - oldBuf.length);
+      }
+      this.buffers.delete(oldestKey);
+    }
+  }
+
   async putObject(key: string, bytes: Buffer, contentType = "image/jpeg"): Promise<string> {
-    this.buffers.set(key, bytes);
+    const existing = this.buffers.get(key);
+    if (existing) {
+      this.totalBytes = Math.max(0, this.totalBytes - existing.length);
+      this.buffers.delete(key);
+    }
+    this.evictIfNeeded(bytes.length);
+    if (bytes.length <= this.maxBytes) {
+      this.buffers.set(key, bytes);
+      this.totalBytes += bytes.length;
+    }
+
+    const s3DailyLimit = envInt("S3_DAILY_MAX_PUTS", 300);
     if (
       this.driverName === "s3" &&
       this.config.endpoint &&
       this.config.bucket &&
       this.config.accessKeyId &&
-      this.config.secretAccessKey
+      this.config.secretAccessKey &&
+      globalQuotaGuard.tryConsume("s3_puts", s3DailyLimit)
     ) {
       // Attempt non-blocking remote mirror to MinIO/R2/S3 when reachable; local cache keeps instant fallback
       const url = `${this.config.endpoint.replace(/\/$/, "")}/${this.config.bucket}/${key.replace(/^\/+/, "")}`;
@@ -168,6 +212,9 @@ export class HybridObjectStorage implements StorageAdapter {
       s3_bucket: this.config.bucket || null,
       s3_endpoint: this.config.endpoint ? "configured" : null,
       cached_objects: this.buffers.size,
+      cached_mb: Math.round((this.totalBytes / (1024 * 1024)) * 100) / 100,
+      max_cached_objects: this.maxObjects,
+      max_cached_mb: Math.round((this.maxBytes / (1024 * 1024)) * 100) / 100,
       exif_stripped: true,
     };
   }

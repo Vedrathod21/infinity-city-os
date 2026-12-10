@@ -217,9 +217,34 @@ describe("HTTP API Integration Tests", () => {
       .field("note", "Open manhole cover near school gate")
       .attach("image", jpeg, { filename: "hazard.jpg", contentType: "image/jpeg" });
     expect(triage.status).toBe(200);
+    expect(triage.headers["x-ratelimit-limit"]).toBe("8");
     expect(triage.body.category).toBe("open_manhole");
     expect(triage.body.is_emergency).toBe(true);
     expect(triage.body.department).toBe("Emergency Response");
+
+    const geoCheck = await request(app).get("/api/v1/city/geocode?lat=23.0385&lon=72.5595");
+    expect(geoCheck.status).toBe(200);
+    expect(geoCheck.headers["x-ratelimit-limit"]).toBe("25");
+
+    const metroGeo = await request(app).get("/api/v1/city/geocode?lat=23.0928&lon=72.5299");
+    expect(metroGeo.status).toBe(200);
+    expect(metroGeo.body.fallback_reason).not.toBe("outside_pilot_area");
+
+    const corrCheck = await request(app).get(
+      "/api/v1/city/corridor?lat=23.0928&lon=72.5299&name=SG%20Highway&road_class=arterial",
+    );
+    expect(corrCheck.status).toBe(200);
+    expect(corrCheck.headers["x-ratelimit-limit"]).toBe("30");
+    expect(corrCheck.body.corridor).toBe("SG Highway");
+    expect(corrCheck.body.road_class).toBe("arterial");
+    expect(typeof corrCheck.body.risk_score).toBe("number");
+    expect(typeof corrCheck.body.predicted_window_days).toBe("number");
+    expect(Array.isArray(corrCheck.body.drivers)).toBe(true);
+
+    const seededRes = await request(app).get("/api/v1/problems");
+    expect(seededRes.status).toBe(200);
+    expect(seededRes.body.length).toBeGreaterThanOrEqual(16);
+    expect(seededRes.body.every((p: { trust: string }) => p.trust === "CONFIRMED")).toBe(true);
 
     // Admin emergency escalation on active seeded defect
     const admRes = await request(app)

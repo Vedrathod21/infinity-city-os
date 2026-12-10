@@ -306,6 +306,14 @@ export class CityNode {
     return `${prefix}-${String(val).padStart(width, "0")}`;
   }
 
+  private saveReport(rid: string, rep: StoredReport) {
+    if (!this.reports.has(rid) && this.reports.size >= 5000) {
+      const oldest = this.reports.keys().next().value;
+      if (oldest !== undefined) this.reports.delete(oldest);
+    }
+    this.reports.set(rid, rep);
+  }
+
   private awardPoints(userId: string, pointsDelta: number, reportInc = 0, verifiedInc = 0) {
     const uid = userId.replace(/[^a-zA-Z0-9._-]/g, "_") || "citizen";
     const cur = this.contributors.get(uid) ?? {
@@ -577,7 +585,7 @@ export class CityNode {
         decision: "rejected",
         reasons,
       };
-      this.reports.set(rid, rep);
+      this.saveReport(rid, rep);
       this.appendEvent(args.user, "report_rejected", rid, { reasons });
       return {
         report_id: rid,
@@ -671,7 +679,7 @@ export class CityNode {
         decision,
         reasons,
       };
-      this.reports.set(rid, rep);
+      this.saveReport(rid, rep);
       this.appendEvent(args.user, `report_${decision}`, rid, {
         reasons,
         ai: det,
@@ -733,7 +741,7 @@ export class CityNode {
       decision: "accepted",
       reasons: [],
     };
-    this.reports.set(rid, rep);
+    this.saveReport(rid, rep);
     const ptsAwarded = finalIsEmergency ? 40 : 25;
     this.awardPoints(args.user, ptsAwarded, 1, 0);
 
@@ -1089,6 +1097,9 @@ export class CityNode {
     const rid = this.nextId("F");
     const path = await this.saveImage(await normalizeForStorage(img));
 
+    if (this.repairs.length >= 2500) {
+      this.repairs.shift();
+    }
     this.repairs.push({
       id: rid,
       problem_id: problemId,
@@ -1527,6 +1538,74 @@ export class CityNode {
         estimated_repair_inr: active.reduce((acc, p) => acc + p.estimated_cost_inr, 0),
       };
     });
+  }
+
+  corridorTelemetry(args: {
+    lat: number;
+    lon: number;
+    name: string;
+    roadClass?: string;
+    weather?: WeatherContext | null;
+  }) {
+    const roadClass = (
+      args.roadClass && args.roadClass in ROAD_CLASSES ? args.roadClass : "local"
+    ) as keyof typeof ROAD_CLASSES;
+    const [importance, speed] = ROAD_CLASSES[roadClass];
+    const riskFactorByMoisture: Record<string, number> = {
+      monsoon_alert: 0.28,
+      elevated: 0.14,
+      dry: 0.04,
+      unknown: 0.08,
+    };
+    const moistureRisk = args.weather?.road_moisture_risk ?? "unknown";
+    const rainBoost = riskFactorByMoisture[moistureRisk] ?? 0.08;
+
+    const nearbyProblems = Array.from(this.problems.values()).filter(
+      (p) => haversineM(args.lat, args.lon, p.lat, p.lon) <= 500,
+    );
+    const activeNearby = nearbyProblems.filter((p) => p.status !== DONE);
+    const verifiedNearby = nearbyProblems.filter((p) => p.trust === "CONFIRMED");
+    const reopenCount = nearbyProblems.reduce((acc, p) => acc + p.reopened_count, 0);
+    const densityFactor = Math.min(1, nearbyProblems.length / 4);
+    const trafficWear = 0.5 * importance + 0.5 * speed;
+    const rawRisk =
+      0.35 * densityFactor +
+      0.25 * trafficWear +
+      0.15 * Math.min(1, reopenCount / 2) +
+      0.15 * 0.4 +
+      rainBoost;
+    const riskScore = Math.min(99, Math.max(18, Math.round(rawRisk * 100)));
+    const riskBand = riskScore >= 70 ? "critical" : riskScore >= 50 ? "elevated" : "moderate";
+
+    const drivers = [
+      `Verified OSM road class (${roadClass})`,
+      `${verifiedNearby.length} verified node record(s) within 500m`,
+      moistureRisk === "monsoon_alert"
+        ? "Open-Meteo monsoon moisture alert"
+        : moistureRisk === "elevated"
+          ? "Open-Meteo elevated moisture outlook"
+          : "Open-Meteo dry pavement telemetry",
+    ];
+    if (reopenCount > 0) drivers.unshift(`${reopenCount} repeat repair failure(s)`);
+
+    return {
+      corridor: args.name,
+      road_class: roadClass,
+      lat: round5(args.lat),
+      lon: round5(args.lon),
+      risk_score: riskScore,
+      risk_band: riskBand,
+      predicted_window_days: riskScore >= 70 ? 7 : riskScore >= 50 ? 14 : 30,
+      moisture_risk: moistureRisk,
+      verified_nearby_count: verifiedNearby.length,
+      active_nearby_count: activeNearby.length,
+      drivers,
+      nearby_heatmap_points: activeNearby.map((p) => [
+        round5(p.lat),
+        round5(p.lon),
+        Math.round((p.priority / 100) * 100) / 100,
+      ]),
+    };
   }
 
   leaderboard() {

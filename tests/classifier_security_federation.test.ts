@@ -6,7 +6,7 @@ import { createApp } from "../server.ts";
 import { classifyMorphologyClass, estimateDefectGeometry } from "../src/classifier.ts";
 import { decodeImage, gradientCorrespondenceSimilarity } from "../src/imaging.ts";
 import { calibratePriorityWeights } from "../src/priority.ts";
-import { verifySignedJwtWithCerts } from "../src/security.ts";
+import { DailyBudgetLimiter, makeToken, verifySignedJwtWithCerts } from "../src/security.ts";
 import { CityNode } from "../src/service.ts";
 import { HybridObjectStorage, buildS3PresignedGetUrl } from "../src/storage.ts";
 
@@ -322,5 +322,45 @@ describe("Dashcam Tracking, Open311 Services, Equity Analytics & Prometheus API"
       });
     expect(dashRes.status).toBe(201);
     expect(dashRes.body.deduplicated_observations).toBe(1);
+  });
+
+  it("enforces DailyBudgetLimiter, bounded HybridObjectStorage RAM eviction, and production auth gates", async () => {
+    const budget = new DailyBudgetLimiter();
+    expect(budget.tryConsume("gemini", 2)).toBe(true);
+    expect(budget.tryConsume("gemini", 2)).toBe(true);
+    expect(budget.tryConsume("gemini", 2)).toBe(false);
+    expect(budget.remaining("gemini", 2)).toBe(0);
+    expect(budget.tryConsume("disabled", 0)).toBe(false);
+
+    const storage = new HybridObjectStorage({ maxObjects: 10, maxBytes: 1024 * 1024 });
+    const chunk = Buffer.alloc(400_000, 1);
+    await storage.putObject("k1.jpg", chunk);
+    await storage.putObject("k2.jpg", chunk);
+    await storage.putObject("k3.jpg", chunk);
+    expect(storage.hasObject("k1.jpg")).toBe(false);
+    expect(storage.hasObject("k2.jpg")).toBe(true);
+    expect(storage.hasObject("k3.jpg")).toBe(true);
+
+    const secret = Buffer.from("unit-test-secret-32-bytes-minimum!!");
+    const prodApp = createApp({ dev: false, secret });
+    const devTokRes = await request(prodApp).post("/api/v1/auth/dev-token").send({ role: "admin" });
+    expect(devTokRes.status).toBe(404);
+
+    const unauthProbe = await request(prodApp).post("/api/v1/intelligence/probe").send({});
+    expect(unauthProbe.status).toBe(401);
+
+    const citTok = makeToken(secret, "cit_prod", "citizen", 300);
+    const forbiddenProbe = await request(prodApp)
+      .post("/api/v1/intelligence/probe")
+      .set("Authorization", `Bearer ${citTok}`)
+      .send({});
+    expect(forbiddenProbe.status).toBe(403);
+
+    const admTok = makeToken(secret, "adm_prod", "admin", 300);
+    const admProbe = await request(prodApp)
+      .post("/api/v1/intelligence/probe")
+      .set("Authorization", `Bearer ${admTok}`)
+      .send({});
+    expect(admProbe.status).toBe(200);
   });
 });

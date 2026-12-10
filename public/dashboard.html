@@ -474,8 +474,8 @@
           <h2 class="h2" style="margin-top:4px" data-i18n="sec_map_title">Live Ahmedabad Corridor Map</h2>
         </div>
         <div class="toolbar-groups">
-          <button class="btn-ghost" id="toggleHeatmapBtn" type="button" aria-pressed="false" data-i18n="btn_heatmap">Heatmap</button>
-          <button class="btn-ghost" id="togglePredictBtn" type="button" aria-pressed="false">Predicted Risk</button>
+          <button class="btn-ghost active" id="toggleHeatmapBtn" type="button" aria-pressed="true" data-i18n="btn_heatmap">Heatmap</button>
+          <button class="btn-ghost active" id="togglePredictBtn" type="button" aria-pressed="true">Predicted Risk</button>
           <button class="btn-ghost active" id="toggleCorridorsBtn" type="button" aria-pressed="true" data-i18n="btn_corridors">Pilot Corridors</button>
           <button class="btn-ghost" id="fitPilotBtn" type="button" data-i18n="btn_fit">Fit Bounds</button>
         </div>
@@ -839,8 +839,9 @@
     selectedId: new URLSearchParams(window.location.search).get("problem") || null,
     basemap: "voyager",
     showCorridors: true,
-    showHeatmap: false,
-    showPredictions: false,
+    showHeatmap: true,
+    showPredictions: true,
+    searchedCorridor: null,
     userLoc: { lat: 23.039, lon: 72.56, accuracy: null, isLive: false, street: "Ahmedabad Pilot Center" },
     watchId: null,
     map: null,
@@ -1055,6 +1056,42 @@
     }
   }
 
+  function sampleCorridorHeatPoints(sc) {
+    if (!sc) return [];
+    const weight = Math.max(0.28, Math.min(0.95, Number(sc.telemetry?.risk_score || 40) / 100));
+    const pts = [];
+    if (Array.isArray(sc.corridor_lines) && sc.corridor_lines.length > 0) {
+      for (const line of sc.corridor_lines) {
+        if (!Array.isArray(line) || line.length === 0) continue;
+        const step = Math.max(1, Math.floor(line.length / 8));
+        for (let i = 0; i < line.length; i += step) {
+          pts.push([line[i][0], line[i][1], weight]);
+        }
+        const last = line[line.length - 1];
+        pts.push([last[0], last[1], weight]);
+      }
+    } else if (Number.isFinite(sc.lat) && Number.isFinite(sc.lon)) {
+      pts.push([sc.lat, sc.lon, weight]);
+    }
+    return pts;
+  }
+
+  function getActiveHeatmapPoints() {
+    const base = state.data?.analytics?.heatmap_points || [];
+    const nearby = state.searchedCorridor?.telemetry?.nearby_heatmap_points || [];
+    const corridorPts = sampleCorridorHeatPoints(state.searchedCorridor);
+    return [...base, ...nearby, ...corridorPts];
+  }
+
+  function getActivePredictedZones() {
+    const base = state.data?.predictions?.predicted_zones || [];
+    const sc = state.searchedCorridor;
+    if (sc?.telemetry && Number.isFinite(sc.telemetry.lat) && Number.isFinite(sc.telemetry.lon)) {
+      return [...base, sc.telemetry];
+    }
+    return base;
+  }
+
   async function renderGoogleOverlays() {
     if (!state.gmap || state.basemap !== "google") return;
     state.gmapMarkers.forEach((m) => { m.map = null; });
@@ -1063,7 +1100,7 @@
     state.gmapOverlays = [];
 
     try {
-      const { Circle, Polyline } = await window.google.maps.importLibrary("maps");
+      const { Circle, Polyline, Rectangle } = await window.google.maps.importLibrary("maps");
       const { AdvancedMarkerElement } = await window.google.maps.importLibrary("marker");
 
       if (state.showCorridors && state.data?.layers?.roads) {
@@ -1079,8 +1116,37 @@
         });
       }
 
-      if (state.showHeatmap && state.data?.analytics?.heatmap_points) {
-        state.data.analytics.heatmap_points.forEach(([lat, lng, weight]) => {
+      if (state.showCorridors && state.searchedCorridor) {
+        const sc = state.searchedCorridor;
+        if (Array.isArray(sc.bbox) && sc.bbox.length === 4) {
+          const [minLat, minLon, maxLat, maxLon] = sc.bbox;
+          const rect = new Rectangle({
+            bounds: { north: maxLat, south: minLat, east: maxLon, west: minLon },
+            strokeColor: "#4E86C6",
+            strokeOpacity: 0.75,
+            strokeWeight: 2,
+            fillColor: "#4E86C6",
+            fillOpacity: 0.05,
+            map: state.gmap,
+          });
+          state.gmapOverlays.push(rect);
+        }
+        if (Array.isArray(sc.corridor_lines) && sc.corridor_lines.length > 0) {
+          sc.corridor_lines.forEach((seg) => {
+            const line = new Polyline({
+              path: seg.map(([lat, lng]) => ({ lat, lng })),
+              strokeColor: "#C8A96B",
+              strokeOpacity: 0.95,
+              strokeWeight: 5,
+              map: state.gmap,
+            });
+            state.gmapOverlays.push(line);
+          });
+        }
+      }
+
+      if (state.showHeatmap) {
+        getActiveHeatmapPoints().forEach(([lat, lng, weight]) => {
           const c = new Circle({
             center: { lat, lng },
             radius: 75 + weight * 115,
@@ -1093,8 +1159,8 @@
         });
       }
 
-      if (state.showPredictions && state.data?.predictions?.predicted_zones) {
-        state.data.predictions.predicted_zones.forEach((z) => {
+      if (state.showPredictions) {
+        getActivePredictedZones().forEach((z) => {
           const c = new Circle({
             center: { lat: z.lat, lng: z.lon },
             radius: 140 + z.risk_score * 1.4,
@@ -1168,6 +1234,8 @@
 
     setBasemap("voyager");
     drawCorridors(layers);
+    drawHeatmap();
+    drawPredictions();
     setTimeout(() => map.invalidateSize(), 120);
   }
 
@@ -1230,8 +1298,8 @@
   function drawHeatmap() {
     if (state.heatLayer) {
       state.heatLayer.clearLayers();
-      if (state.showHeatmap && state.data?.analytics?.heatmap_points) {
-        state.data.analytics.heatmap_points.forEach(([lat, lon, weight]) => {
+      if (state.showHeatmap) {
+        getActiveHeatmapPoints().forEach(([lat, lon, weight]) => {
           const color = weight >= 0.65 ? "#D97757" : "#C8A96B";
           L.circle([lat, lon], {
             radius: 90 + weight * 150,
@@ -1258,8 +1326,8 @@
   function drawPredictions() {
     if (state.predictLayer) {
       state.predictLayer.clearLayers();
-      if (state.showPredictions && state.data?.predictions?.predicted_zones) {
-        state.data.predictions.predicted_zones.forEach((z) => {
+      if (state.showPredictions) {
+        getActivePredictedZones().forEach((z) => {
           const c = L.circle([z.lat, z.lon], {
             radius: 140 + z.risk_score * 1.4,
             color: "#8F7BD1",
@@ -1268,7 +1336,8 @@
             fillColor: "#8F7BD1",
             fillOpacity: 0.15,
           });
-          c.bindTooltip(`Predicted Risk: ${z.corridor} (${z.risk_score}/100 in ${z.predicted_window_days}d)`);
+          const extra = z.moisture_risk ? ` · ${z.moisture_risk} · ${z.verified_nearby_count ?? 0} verified nearby` : "";
+          c.bindTooltip(`Predicted Risk: ${z.corridor} (${z.risk_score}/100 in ${z.predicted_window_days}d${extra})`);
           c.addTo(state.predictLayer);
         });
       }
@@ -1308,6 +1377,39 @@
           fillOpacity: 0.9,
         }).bindTooltip(`${poi.name} · ${poi.kind}`, { direction: "top" }).addTo(state.corridorLayer);
       });
+
+      if (state.searchedCorridor) {
+        const sc = state.searchedCorridor;
+        const badge = sc.osm_ref || sc.source || "verified";
+        if (Array.isArray(sc.bbox) && sc.bbox.length === 4) {
+          L.rectangle([[sc.bbox[0], sc.bbox[1]], [sc.bbox[2], sc.bbox[3]]], {
+            color: "#4E86C6",
+            weight: 1.5,
+            opacity: 0.6,
+            dashArray: "5 5",
+            fillOpacity: 0.03,
+            interactive: false,
+          }).addTo(state.corridorLayer);
+        }
+        if (Array.isArray(sc.corridor_lines) && sc.corridor_lines.length > 0) {
+          sc.corridor_lines.forEach((seg) => {
+            L.polyline(seg, {
+              color: "#C8A96B",
+              weight: 5,
+              opacity: 0.92,
+            }).bindTooltip(`${sc.name} · Verified (${badge})`, { sticky: true }).addTo(state.corridorLayer);
+          });
+        }
+        if (Number.isFinite(sc.lat) && Number.isFinite(sc.lon)) {
+          L.circleMarker([sc.lat, sc.lon], {
+            radius: 7,
+            color: "#F4F3EF",
+            weight: 2,
+            fillColor: "#4E86C6",
+            fillOpacity: 0.95,
+          }).bindTooltip(`${sc.name} · Verified (${badge})`, { direction: "top" }).addTo(state.corridorLayer);
+        }
+      }
     }
     if (state.basemap === "google") renderGoogleOverlays();
   }
@@ -2047,7 +2149,7 @@
     document.getElementById("legend").innerHTML =
       Object.keys(COLORS).map((k) => `<span class="legend-item"><i class="swatch" style="background:${COLORS[k]}" aria-hidden="true"></i>${esc(statusLabel(k))}</span>`).join("") +
       `<span class="legend-item"><i class="swatch" style="background:#D97757" aria-hidden="true"></i>Emergency (4h SLA)</span>` +
-      `<span class="legend-item"><i class="swatch" style="border:2px solid #C8A96B" aria-hidden="true"></i>Hollow = AI only</span>`;
+      `<span class="legend-item"><i class="swatch" style="background:#C8A96B;border:1px solid #F4F3EF" aria-hidden="true"></i>Verified Corridor &amp; Field/Quorum Telemetry</span>`;
 
     initMap(layers);
     if (mapConfig?.google_maps_api_key) {
@@ -2080,17 +2182,60 @@
       : `<div class="panel verified-card">No verified repairs recorded yet.</div>`;
   }
 
-  document.getElementById("liveGpsBtn").addEventListener("click", requestLiveLocation);
-  document.getElementById("trackToggleBtn").addEventListener("click", toggleLiveTracking);
-  document.getElementById("fitPilotBtn").addEventListener("click", () => {
+  function fitActiveBounds() {
+    const sc = state.searchedCorridor;
+    let bbox = sc?.bbox;
+    if (!bbox && Array.isArray(sc?.corridor_lines) && sc.corridor_lines.length > 0) {
+      let minLat = 90, minLon = 180, maxLat = -90, maxLon = -180;
+      for (const seg of sc.corridor_lines) {
+        for (const [lat, lon] of seg) {
+          if (lat < minLat) minLat = lat;
+          if (lat > maxLat) maxLat = lat;
+          if (lon < minLon) minLon = lon;
+          if (lon > maxLon) maxLon = lon;
+        }
+      }
+      if (minLat <= maxLat && minLon <= maxLon) bbox = [minLat, minLon, maxLat, maxLon];
+    }
+    if (bbox && bbox.length === 4) {
+      const [minLat, minLon, maxLat, maxLon] = bbox;
+      if (state.map) state.map.fitBounds(L.latLngBounds([minLat, minLon], [maxLat, maxLon]).pad(0.08), { maxZoom: 17 });
+      if (state.gmap) state.gmap.fitBounds({ north: maxLat, south: minLat, east: maxLon, west: minLon });
+      return;
+    }
+    if (sc && Number.isFinite(sc.lat) && Number.isFinite(sc.lon)) {
+      if (state.map) state.map.flyTo([sc.lat, sc.lon], 16, { duration: 0.6 });
+      if (state.gmap) {
+        state.gmap.panTo({ lat: sc.lat, lng: sc.lon });
+        state.gmap.setZoom(16);
+      }
+      return;
+    }
     if (state.data?.layers) {
       const [minLat, minLon, maxLat, maxLon] = state.data.layers.bbox;
       if (state.map) state.map.fitBounds(L.latLngBounds([minLat, minLon], [maxLat, maxLon]).pad(0.08));
-      if (state.gmap) {
-        state.gmap.fitBounds({ north: maxLat, south: minLat, east: maxLon, west: minLon });
+      if (state.gmap) state.gmap.fitBounds({ north: maxLat, south: minLat, east: maxLon, west: minLon });
+    }
+  }
+
+  function syncLayerToggleButtons() {
+    const mapBtns = [
+      ["toggleCorridorsBtn", state.showCorridors],
+      ["toggleHeatmapBtn", state.showHeatmap],
+      ["togglePredictBtn", state.showPredictions],
+    ];
+    for (const [id, active] of mapBtns) {
+      const el = document.getElementById(id);
+      if (el) {
+        el.classList.toggle("active", active);
+        el.setAttribute("aria-pressed", String(active));
       }
     }
-  });
+  }
+
+  document.getElementById("liveGpsBtn").addEventListener("click", requestLiveLocation);
+  document.getElementById("trackToggleBtn").addEventListener("click", toggleLiveTracking);
+  document.getElementById("fitPilotBtn").addEventListener("click", fitActiveBounds);
   document.getElementById("toggleCorridorsBtn").addEventListener("click", (e) => {
     state.showCorridors = !state.showCorridors;
     e.currentTarget.classList.toggle("active", state.showCorridors);
@@ -2133,11 +2278,112 @@
     renderQueue();
   });
 
-  // Search with Google Places AutocompleteSuggestion (when key active & not quota-halted) + fallback to /api/v1/city/search
+  // Search with Google Places AutocompleteSuggestion (when key active & not quota-halted) + verified OSM Nominatim corridors
   const searchForm = document.getElementById("searchForm");
   const searchInput = document.getElementById("searchInput");
   const searchResults = document.getElementById("searchResults");
   let lastSearchTimer = null;
+
+  async function applySearchedCorridor(item) {
+    if (!item) return;
+    let lat = item.lat;
+    let lon = item.lon;
+    let bbox = item.bbox;
+    let corridorLines = item.corridor_lines;
+    let roadClass = item.road_class;
+    let osmRef = item.osm_ref;
+    let source = item.source || item.type;
+
+    if ((!lat || !lon) && item.placePrediction) {
+      try {
+        const place = item.placePrediction.toPlace();
+        await place.fetchFields({ fields: ["displayName", "location", "viewport"] });
+        if (place.location) {
+          lat = place.location.lat();
+          lon = place.location.lng();
+        }
+        if (place.viewport) {
+          const ne = place.viewport.getNorthEast?.();
+          const sw = place.viewport.getSouthWest?.();
+          if (ne && sw) {
+            bbox = [sw.lat(), sw.lng(), ne.lat(), ne.lng()];
+          }
+        }
+        state.placesSessionToken = null;
+      } catch (err) {
+        const msg = String(err?.message || err);
+        if (msg.includes("OVER_QUERY_LIMIT") || msg.includes("RESOURCE_EXHAUSTED")) {
+          window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+        }
+      }
+    }
+
+    if (!corridorLines && item.name) {
+      try {
+        const shortName = String(item.name).split(",")[0].trim();
+        if (shortName.length >= 2) {
+          const osmItems = await fetch(`/api/v1/city/search?q=${encodeURIComponent(shortName)}`).then((r) => r.json());
+          if (Array.isArray(osmItems) && osmItems.length > 0) {
+            const match = osmItems.find((x) => Array.isArray(x.corridor_lines) && x.corridor_lines.length > 0) || osmItems[0];
+            if (match) {
+              corridorLines = match.corridor_lines || corridorLines;
+              bbox = match.bbox || bbox;
+              roadClass = match.road_class || roadClass;
+              osmRef = match.osm_ref || osmRef;
+              source = match.source || source;
+              if (!lat || !lon) {
+                lat = match.lat;
+                lon = match.lon;
+              }
+            }
+          }
+        }
+      } catch {}
+    }
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+
+    let telemetry = null;
+    try {
+      const qs = new URLSearchParams({
+        lat: String(lat),
+        lon: String(lon),
+        name: String(item.name || `${lat.toFixed(4)}, ${lon.toFixed(4)}`),
+      });
+      if (roadClass) qs.set("road_class", roadClass);
+      const resp = await fetch(`/api/v1/city/corridor?${qs.toString()}`);
+      if (resp.ok) telemetry = await resp.json();
+    } catch {}
+
+    state.searchedCorridor = {
+      name: item.name,
+      type: item.type,
+      road_class: roadClass || telemetry?.road_class || "local",
+      lat,
+      lon,
+      bbox,
+      corridor_lines: corridorLines,
+      osm_ref: osmRef,
+      source,
+      telemetry,
+    };
+
+    state.showCorridors = true;
+    state.showHeatmap = true;
+    state.showPredictions = true;
+    syncLayerToggleButtons();
+
+    if (state.data?.layers) drawCorridors(state.data.layers);
+    drawHeatmap();
+    drawPredictions();
+    fitActiveBounds();
+
+    const noteEl = document.getElementById("mapnote");
+    if (noteEl && telemetry) {
+      const originLabel = osmRef ? `Verified OSM ${osmRef}` : `Verified (${source || "OSM"})`;
+      noteEl.textContent = `${originLabel}: ${item.name} · Risk ${telemetry.risk_score}/100 (${telemetry.risk_band}, ${telemetry.predicted_window_days}d) · ${telemetry.verified_nearby_count} verified record(s) within 500m · ${telemetry.moisture_risk}`;
+    }
+  }
 
   async function runPlaceSearch(q, isSubmit) {
     if (q.length < 2) {
@@ -2195,45 +2441,41 @@
     }
 
     searchResults.innerHTML = candidates.map((it, idx) =>
-      `<button type="button" data-idx="${idx}"><strong>${esc(it.name)}</strong><br><span class="meta-line">${esc(it.type || "Location")}${it.lat ? ` · ${it.lat.toFixed(4)}, ${it.lon.toFixed(4)}` : " · Tap to resolve & pan"}</span></button>`
+      `<button type="button" data-idx="${idx}"><strong>${esc(it.name)}</strong><br><span class="meta-line">${esc(it.type || "Location")}${it.osm_ref ? ` · Verified ${esc(it.osm_ref)}` : ""}${it.lat ? ` · ${it.lat.toFixed(4)}, ${it.lon.toFixed(4)}` : " · Tap to resolve & fit bounds"}</span></button>`
     ).join("");
 
     searchResults.querySelectorAll("button[data-idx]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const item = candidates[Number(btn.dataset.idx)];
         searchResults.style.display = "none";
-        let lat = item.lat;
-        let lon = item.lon;
-        if ((!lat || !lon) && item.placePrediction) {
-          try {
-            const place = item.placePrediction.toPlace();
-            await place.fetchFields({ fields: ["displayName", "location"] });
-            if (place.location) {
-              lat = place.location.lat();
-              lon = place.location.lng();
-            }
-            state.placesSessionToken = null;
-          } catch (err) {
-            const msg = String(err?.message || err);
-            if (msg.includes("OVER_QUERY_LIMIT") || msg.includes("RESOURCE_EXHAUSTED")) {
-              window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
-            }
-          }
-        }
-        if (lat && lon) {
-          if (state.map) state.map.flyTo([lat, lon], 16, { duration: 0.65 });
-          if (state.gmap) {
-            state.gmap.panTo({ lat, lng: lon });
-            state.gmap.setZoom(16);
-          }
-        }
+        searchInput.value = item.name || q;
+        await applySearchedCorridor(item);
       });
     });
+
+    if (isSubmit) {
+      const preferred = candidates.find((c) => Array.isArray(c.corridor_lines) && c.corridor_lines.length > 0) || candidates[0];
+      searchResults.style.display = "none";
+      await applySearchedCorridor(preferred);
+    }
   }
 
   searchInput.addEventListener("input", () => {
     clearTimeout(lastSearchTimer);
     const q = searchInput.value.trim();
+    if (q.length === 0) {
+      searchResults.style.display = "none";
+      if (state.searchedCorridor) {
+        state.searchedCorridor = null;
+        if (state.data?.layers) drawCorridors(state.data.layers);
+        drawHeatmap();
+        drawPredictions();
+        fitActiveBounds();
+        const noteEl = document.getElementById("mapnote");
+        if (noteEl && state.data?.layers?.note) noteEl.textContent = state.data.layers.note;
+      }
+      return;
+    }
     if (q.length < 3) {
       searchResults.style.display = "none";
       return;

@@ -1,6 +1,7 @@
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import { z } from "zod";
 import type { Detection } from "./classifier.ts";
+import { RateLimiter, globalQuotaGuard } from "./security.ts";
 
 export interface Stage2Assessment {
   executed: boolean;
@@ -61,6 +62,32 @@ const geminiTriageSchema = z.object({
 const STAGE1_FAST_CONFIDENCE = 0.85;
 const GEMINI_MIN_CONFIDENCE = Number(process.env.GEMINI_MIN_CONFIDENCE) || 0.55;
 const DEFAULT_HF_VISION_MODEL = "google/vit-base-patch16-224";
+const geminiBurstLimiter = new RateLimiter(
+  Math.max(1, Number(process.env.GEMINI_BURST_MAX_PER_MIN) || 10),
+  60,
+);
+const PROBE_CACHE_TTL_MS = 60_000;
+let cachedProbeResult: {
+  expiresAt: number;
+  value: Awaited<ReturnType<typeof probeFreeTierProvidersUncached>>;
+} | null = null;
+
+function envCap(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : fallback;
+}
+
+export function getExternalAiQuotaCaps() {
+  return {
+    gemini_daily_max: envCap("GEMINI_DAILY_MAX_CALLS", 100),
+    gemini_daily_used: globalQuotaGuard.count("gemini"),
+    gemini_burst_per_min: geminiBurstLimiter.maxEvents,
+    hf_daily_max: envCap("HF_DAILY_MAX_CALLS", 150),
+    hf_daily_used: globalQuotaGuard.count("huggingface"),
+  };
+}
 
 export function getEdgeInferenceStatus() {
   const onnxPath = process.env.ONNX_MODEL_PATH?.trim() || "";
@@ -161,6 +188,25 @@ export async function runGeminiVisionCheck(
       provider: "gemini-4-hydrogen",
       status: "unconfigured",
       rationale: "GEMINI_API_KEY is not set in server environment.",
+    };
+  }
+  const dailyLimit = envCap("GEMINI_DAILY_MAX_CALLS", 100);
+  if (!globalQuotaGuard.tryConsume("gemini", dailyLimit)) {
+    return {
+      executed: false,
+      provider: "gemini-4-hydrogen",
+      status: "unconfigured",
+      rationale: `Daily Gemini safety cap (${dailyLimit}/day) reached; using free local Stage-1 CV.`,
+    };
+  }
+  try {
+    geminiBurstLimiter.check("global_gemini_burst", Date.now() / 1000);
+  } catch {
+    return {
+      executed: false,
+      provider: "gemini-4-hydrogen",
+      status: "unconfigured",
+      rationale: `Per-minute Gemini burst cap (${geminiBurstLimiter.maxEvents}/min) reached; using free local Stage-1 CV.`,
     };
   }
   const t0 = Date.now();
@@ -447,6 +493,15 @@ export async function runHuggingFaceVisionCheck(jpegBytes: Buffer): Promise<Stag
       rationale: `Neither HF_SECRET_TOKEN2 nor HF_API_TOKEN is set (target model: ${model}).`,
     };
   }
+  const hfDailyLimit = envCap("HF_DAILY_MAX_CALLS", 150);
+  if (!globalQuotaGuard.tryConsume("huggingface", hfDailyLimit)) {
+    return {
+      executed: false,
+      provider: "huggingface-inference",
+      status: "unconfigured",
+      rationale: `Daily Hugging Face safety cap (${hfDailyLimit}/day) reached; using free local Stage-1 CV.`,
+    };
+  }
 
   const t0 = Date.now();
   const errors: string[] = [];
@@ -645,10 +700,22 @@ export async function assessWithCascade(
 }
 
 export async function probeFreeTierProviders(sampleJpeg?: Buffer) {
+  if (!sampleJpeg && cachedProbeResult && Date.now() < cachedProbeResult.expiresAt) {
+    return cachedProbeResult.value;
+  }
+  const res = await probeFreeTierProvidersUncached(sampleJpeg);
+  if (!sampleJpeg) {
+    cachedProbeResult = { expiresAt: Date.now() + PROBE_CACHE_TTL_MS, value: res };
+  }
+  return res;
+}
+
+async function probeFreeTierProvidersUncached(sampleJpeg?: Buffer) {
   const { model: hfModel, overriddenFromInvalid } = getResolvedHfVisionModel();
   const hfTokens = getConfiguredHfTokens();
   const googleMapsConfigured = Boolean(
-    process.env.VITE_GOOGLE_MAPS_API_KEY?.trim() || process.env.GOOGLE_MAPS_API_KEY?.trim(),
+    process.env.DISABLE_GOOGLE_MAPS !== "1" &&
+    (process.env.VITE_GOOGLE_MAPS_API_KEY?.trim() || process.env.GOOGLE_MAPS_API_KEY?.trim()),
   );
 
   const result = {
@@ -662,6 +729,7 @@ export async function probeFreeTierProviders(sampleJpeg?: Buffer) {
       CARTO_API_KEY: Boolean(process.env.CARTO_API_KEY?.trim()),
       VITE_GOOGLE_MAPS_API_KEY: googleMapsConfigured,
     },
+    quota_caps: getExternalAiQuotaCaps(),
     providers: [] as Array<{
       name: string;
       status: "ok" | "unconfigured" | "error";
@@ -697,8 +765,17 @@ export async function probeFreeTierProviders(sampleJpeg?: Buffer) {
         detail:
           v.status === "error"
             ? v.error || "vision_error"
-            : `Vision triage: ${v.category ?? "pothole"} (${v.severity}) -> ${v.department} — ${v.rationale}`,
+            : v.status === "unconfigured"
+              ? v.rationale || "Daily safety cap reached"
+              : `Vision triage: ${v.category ?? "pothole"} (${v.severity}) -> ${v.department} — ${v.rationale}`,
         vision_test: v,
+      };
+    }
+    if (!globalQuotaGuard.tryConsume("gemini", envCap("GEMINI_DAILY_MAX_CALLS", 100))) {
+      return {
+        name: "gemini-4-hydrogen",
+        status: "unconfigured",
+        detail: "Daily Gemini safety cap reached; external probe paused.",
       };
     }
     const t0 = Date.now();
@@ -829,6 +906,7 @@ export function getMultiModelArchitectureSummary() {
   );
   return {
     strategy: "cost-zero-fast-cascade",
+    daily_safety_caps: getExternalAiQuotaCaps(),
     stage1_local: {
       model: "icos-cv-logreg-0.2.0-multiclass",
       runtime: "in-process Sharp + morphology & multi-class RDD2022/Ahmedabad feature extractor",

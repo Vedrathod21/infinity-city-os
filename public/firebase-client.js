@@ -58,6 +58,10 @@ let appInstance = null;
 let authInstance = null;
 let dbInstance = null;
 let initPromise = null;
+const ensuredUidsInMemory = new Set();
+const QUERY_CACHE_TTL_MS = 120_000;
+let myReportsCache = null;
+let leaderboardCache = null;
 
 function badgeForPoints(points) {
   if (points >= 300) return "City Steward";
@@ -73,7 +77,9 @@ function sanitizeId(raw, fallbackPrefix) {
 
 async function testConnection(db) {
   try {
+    if (sessionStorage.getItem("icos_fb_conn_checked") === "1") return;
     await getDocFromServer(doc(db, "test", "connection"));
+    sessionStorage.setItem("icos_fb_conn_checked", "1");
   } catch (error) {
     if (error instanceof Error && error.message.includes("the client is offline")) {
       console.error("Please check your Firebase configuration.");
@@ -111,6 +117,10 @@ export async function ensureUserDocs(user) {
   if (!ctx.ready || !user) return null;
   const db = ctx.db;
   const uid = sanitizeId(user.uid, "u");
+  if (ensuredUidsInMemory.has(uid) || sessionStorage.getItem(`icos_fb_ensured_${uid}`) === "1") {
+    ensuredUidsInMemory.add(uid);
+    return uid;
+  }
   const displayName = String(user.displayName || user.email?.split("@")[0] || "Civic Citizen").slice(0, 80);
   const pubPath = `users/${uid}/public/profile`;
   const privPath = `users/${uid}/private/info`;
@@ -171,6 +181,12 @@ export async function ensureUserDocs(user) {
     handleFirestoreError(err, OperationType.WRITE, lbPath);
   }
 
+  ensuredUidsInMemory.add(uid);
+  try {
+    sessionStorage.setItem(`icos_fb_ensured_${uid}`, "1");
+  } catch {
+    // Ignore sessionStorage restrictions
+  }
   return uid;
 }
 
@@ -308,6 +324,8 @@ export async function recordReportInFirestore(payload) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
 
+  myReportsCache = null;
+  leaderboardCache = null;
   const pts = payload.isEmergency ? 40 : 25;
   const updated = await incrementLeaderboardPoints(pts, 1).catch(() => null);
   return { synced: true, reportId, points: updated?.points ?? pts };
@@ -317,6 +335,9 @@ export async function fetchMyFirestoreReports() {
   const ctx = await initFirebase();
   if (!ctx.ready || !ctx.auth.currentUser) return [];
   const uid = sanitizeId(ctx.auth.currentUser.uid, "u");
+  if (myReportsCache && myReportsCache.uid === uid && Date.now() < myReportsCache.expiresAt) {
+    return myReportsCache.rows;
+  }
   try {
     const q = query(
       collection(ctx.db, "reports"),
@@ -325,12 +346,16 @@ export async function fetchMyFirestoreReports() {
       limit(12),
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data());
+    const rows = snap.docs.map((d) => d.data());
+    myReportsCache = { uid, expiresAt: Date.now() + QUERY_CACHE_TTL_MS, rows };
+    return rows;
   } catch {
     try {
       const qFallback = query(collection(ctx.db, "reports"), where("ownerId", "==", uid), limit(12));
       const snap = await getDocs(qFallback);
-      return snap.docs.map((d) => d.data());
+      const rows = snap.docs.map((d) => d.data());
+      myReportsCache = { uid, expiresAt: Date.now() + QUERY_CACHE_TTL_MS, rows };
+      return rows;
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, "reports");
       return [];
@@ -341,10 +366,15 @@ export async function fetchMyFirestoreReports() {
 export async function fetchFirestoreLeaderboard() {
   const ctx = await initFirebase();
   if (!ctx.ready) return [];
+  if (leaderboardCache && Date.now() < leaderboardCache.expiresAt) {
+    return leaderboardCache.rows;
+  }
   try {
     const q = query(collection(ctx.db, "leaderboard"), orderBy("points", "desc"), limit(10));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data());
+    const rows = snap.docs.map((d) => d.data());
+    leaderboardCache = { expiresAt: Date.now() + QUERY_CACHE_TTL_MS, rows };
+    return rows;
   } catch {
     return [];
   }

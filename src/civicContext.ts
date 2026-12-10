@@ -1,12 +1,16 @@
-import { PILOT_AREA, POIS, ROADS, nearestRoad } from "./cityData.ts";
+import { AHMEDABAD_METRO_AREA, POIS, ROADS, nearestRoad } from "./cityData.ts";
+import type { RoadClass } from "./cityData.ts";
 import { ValidationError } from "./errors.ts";
 import { validCoord } from "./geo.ts";
 import { getResolvedHfVisionModel } from "./multiModel.ts";
+import { globalQuotaGuard } from "./security.ts";
 
 const AHMEDABAD_CENTER = { lat: 23.0225, lon: 72.5714 };
 const WEATHER_TTL_MS = 15 * 60 * 1000;
 const NOMINATIM_MIN_INTERVAL_MS = 1100;
 const NOMINATIM_USER_AGENT = "InfinityCityOS/0.1 (Cloud Dynasty Civic Prototype)";
+const MAX_GEOCODE_CACHE = 2000;
+const MAX_SEARCH_CACHE = 1000;
 
 export interface WeatherContext {
   source: "open-meteo-live" | "open-meteo-cached" | "unavailable";
@@ -38,9 +42,25 @@ const geocodeCache = new Map<string, GeocodeResult>();
 let lastNominatimRequestAt = 0;
 let nominatimQueue: Promise<unknown> = Promise.resolve();
 
+function setBoundedCache<T>(map: Map<string, T>, key: string, value: T, maxSize: number) {
+  if (!map.has(key) && map.size >= maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
 export function getGoogleMapsApiKey(): string | null {
+  if (process.env.DISABLE_GOOGLE_MAPS === "1") return null;
   const key = process.env.VITE_GOOGLE_MAPS_API_KEY?.trim() || process.env.GOOGLE_MAPS_API_KEY?.trim();
   return key || null;
+}
+
+export function getGoogleGeocodeDailyLimit(): number {
+  const raw = process.env.GOOGLE_MAPS_DAILY_GEOCODE_MAX?.trim();
+  if (!raw) return 200;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 200;
 }
 
 function classifyMoistureRisk(
@@ -229,17 +249,21 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
 
   let googleQuotaExceeded = false;
   const gmapsKey = getGoogleMapsApiKey();
-  if (gmapsKey && PILOT_AREA.contains(lat, lon)) {
-    const gm = await tryGoogleReverseGeocode(lat, lon, localRoad.name, gmapsKey);
-    if (gm.quotaExceeded) {
+  if (gmapsKey && AHMEDABAD_METRO_AREA.contains(lat, lon)) {
+    if (!globalQuotaGuard.tryConsume("google_geocode", getGoogleGeocodeDailyLimit())) {
       googleQuotaExceeded = true;
-    } else if (gm.result) {
-      geocodeCache.set(key, gm.result);
-      return gm.result;
+    } else {
+      const gm = await tryGoogleReverseGeocode(lat, lon, localRoad.name, gmapsKey);
+      if (gm.quotaExceeded) {
+        googleQuotaExceeded = true;
+      } else if (gm.result) {
+        setBoundedCache(geocodeCache, key, gm.result, MAX_GEOCODE_CACHE);
+        return gm.result;
+      }
     }
   }
 
-  if (!PILOT_AREA.contains(lat, lon)) {
+  if (!AHMEDABAD_METRO_AREA.contains(lat, lon)) {
     return {
       lat,
       lon,
@@ -296,7 +320,7 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
         source: "osm-nominatim-live",
         quota_exceeded: googleQuotaExceeded || undefined,
       };
-      geocodeCache.set(key, res);
+      setBoundedCache(geocodeCache, key, res, MAX_GEOCODE_CACHE);
       return res;
     } catch (err) {
       return {
@@ -321,10 +345,82 @@ export interface SearchPlaceResult {
   lat: number;
   lon: number;
   type: string;
-  source: "osm-nominatim-live" | "osm-nominatim-cached" | "local-pilot-fallback";
+  road_class?: RoadClass;
+  bbox?: [number, number, number, number];
+  corridor_lines?: [number, number][][];
+  osm_ref?: string | null;
+  source: "osm-nominatim-live" | "osm-nominatim-cached" | "local-pilot-verified";
 }
 
 const searchCache = new Map<string, SearchPlaceResult[]>();
+
+function inferOsmRoadClass(osmType: string): RoadClass {
+  const t = osmType.toLowerCase();
+  if (/(motorway|trunk|primary|arterial)/.test(t)) return "arterial";
+  if (/(secondary|collector)/.test(t)) return "collector";
+  if (/(service|living_street|pedestrian|footway|lane)/.test(t)) return "lane";
+  return "local";
+}
+
+function extractCorridorLinesFromGeoJson(geojson?: {
+  type?: string;
+  coordinates?: unknown;
+}): [number, number][][] {
+  if (!geojson || !geojson.type || !geojson.coordinates) return [];
+  const toLatLonPairs = (arr: unknown): [number, number][] => {
+    if (!Array.isArray(arr)) return [];
+    const out: [number, number][] = [];
+    for (const pt of arr) {
+      if (Array.isArray(pt) && pt.length >= 2 && typeof pt[0] === "number" && typeof pt[1] === "number") {
+        out.push([pt[1], pt[0]]);
+      }
+    }
+    return out;
+  };
+  if (geojson.type === "LineString") {
+    const line = toLatLonPairs(geojson.coordinates);
+    return line.length >= 2 ? [line] : [];
+  }
+  if (geojson.type === "MultiLineString" && Array.isArray(geojson.coordinates)) {
+    return geojson.coordinates
+      .map((part) => toLatLonPairs(part))
+      .filter((line) => line.length >= 2)
+      .slice(0, 12);
+  }
+  if (geojson.type === "Polygon" && Array.isArray(geojson.coordinates) && geojson.coordinates[0]) {
+    const ring = toLatLonPairs(geojson.coordinates[0]);
+    return ring.length >= 3 ? [ring] : [];
+  }
+  if (
+    geojson.type === "MultiPolygon" &&
+    Array.isArray(geojson.coordinates) &&
+    Array.isArray(geojson.coordinates[0]) &&
+    geojson.coordinates[0][0]
+  ) {
+    const ring = toLatLonPairs(geojson.coordinates[0][0]);
+    return ring.length >= 3 ? [ring] : [];
+  }
+  return [];
+}
+
+function lineBounds(lines: [number, number][][]): [number, number, number, number] | undefined {
+  let minLat = 90;
+  let maxLat = -90;
+  let minLon = 180;
+  let maxLon = -180;
+  let count = 0;
+  for (const line of lines) {
+    for (const [lat, lon] of line) {
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      if (lon < minLon) minLon = lon;
+      if (lon > maxLon) maxLon = lon;
+      count++;
+    }
+  }
+  if (count === 0) return undefined;
+  return [minLat, minLon, maxLat, maxLon];
+}
 
 export async function searchCivicPlaces(rawQuery: string): Promise<SearchPlaceResult[]> {
   const q = rawQuery.trim();
@@ -338,17 +434,6 @@ export async function searchCivicPlaces(rawQuery: string): Promise<SearchPlaceRe
   }
 
   const localMatches: SearchPlaceResult[] = [];
-  for (const poi of POIS) {
-    if (poi.name.toLowerCase().includes(cacheKey) || poi.kind.toLowerCase().includes(cacheKey)) {
-      localMatches.push({
-        name: poi.name,
-        lat: poi.lat,
-        lon: poi.lon,
-        type: poi.kind,
-        source: "local-pilot-fallback",
-      });
-    }
-  }
   for (const r of ROADS) {
     if (r.name.toLowerCase().includes(cacheKey) && r.line.length > 0) {
       const mid = r.line[Math.floor(r.line.length / 2)];
@@ -357,7 +442,23 @@ export async function searchCivicPlaces(rawQuery: string): Promise<SearchPlaceRe
         lat: mid[0],
         lon: mid[1],
         type: `${r.class} road`,
-        source: "local-pilot-fallback",
+        road_class: r.class,
+        bbox: lineBounds([r.line]),
+        corridor_lines: [r.line],
+        source: "local-pilot-verified",
+      });
+    }
+  }
+  for (const poi of POIS) {
+    if (poi.name.toLowerCase().includes(cacheKey) || poi.kind.toLowerCase().includes(cacheKey)) {
+      localMatches.push({
+        name: poi.name,
+        lat: poi.lat,
+        lon: poi.lon,
+        type: poi.kind,
+        road_class: "collector",
+        bbox: [poi.lat - 0.002, poi.lon - 0.002, poi.lat + 0.002, poi.lon + 0.002],
+        source: "local-pilot-verified",
       });
     }
   }
@@ -370,8 +471,8 @@ export async function searchCivicPlaces(rawQuery: string): Promise<SearchPlaceRe
     lastNominatimRequestAt = Date.now();
 
     const url =
-      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5` +
-      `&viewbox=72.42,23.16,72.72,22.90&bounded=0` +
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&polygon_geojson=1&addressdetails=1` +
+      `&viewbox=72.42,23.16,72.72,22.90&bounded=1` +
       `&q=${encodeURIComponent(q + ", Ahmedabad")}`;
     try {
       const resp = await fetch(url, {
@@ -379,7 +480,7 @@ export async function searchCivicPlaces(rawQuery: string): Promise<SearchPlaceRe
           Accept: "application/json",
           "User-Agent": NOMINATIM_USER_AGENT,
         },
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(4500),
       });
       if (!resp.ok) {
         throw new Error(`Nominatim HTTP ${resp.status}`);
@@ -389,27 +490,61 @@ export async function searchCivicPlaces(rawQuery: string): Promise<SearchPlaceRe
         lat?: string;
         lon?: string;
         type?: string;
+        osm_type?: string;
+        osm_id?: number;
+        boundingbox?: [string, string, string, string];
+        geojson?: { type?: string; coordinates?: unknown };
       }>;
       const mapped: SearchPlaceResult[] = rows
-        .map((row) => ({
-          name: String(row.display_name ?? "")
-            .split(",")
-            .slice(0, 3)
-            .join(","),
-          lat: Number(row.lat),
-          lon: Number(row.lon),
-          type: String(row.type ?? "place"),
-          source: "osm-nominatim-live" as const,
-        }))
+        .map((row) => {
+          const lat = Number(row.lat);
+          const lon = Number(row.lon);
+          const lines = extractCorridorLinesFromGeoJson(row.geojson);
+          let bbox: [number, number, number, number] | undefined;
+          if (Array.isArray(row.boundingbox) && row.boundingbox.length === 4) {
+            const s = Number(row.boundingbox[0]);
+            const n = Number(row.boundingbox[1]);
+            const w = Number(row.boundingbox[2]);
+            const e = Number(row.boundingbox[3]);
+            if ([s, n, w, e].every(Number.isFinite)) {
+              bbox = [s, w, n, e];
+            }
+          }
+          if (!bbox && lines.length > 0) {
+            bbox = lineBounds(lines);
+          }
+          const osmTypeStr = String(row.type ?? "road");
+          return {
+            name: String(row.display_name ?? "")
+              .split(",")
+              .slice(0, 3)
+              .join(","),
+            lat,
+            lon,
+            type: osmTypeStr,
+            road_class: inferOsmRoadClass(osmTypeStr),
+            bbox,
+            corridor_lines: lines.length > 0 ? lines : undefined,
+            osm_ref: row.osm_type && row.osm_id ? `${row.osm_type}/${row.osm_id}` : null,
+            source: "osm-nominatim-live" as const,
+          };
+        })
         .filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lon) && x.name.length > 0);
 
-      const combined = mapped.length > 0 ? mapped : localMatches;
-      if (mapped.length > 0) {
-        searchCache.set(cacheKey, mapped);
+      const seen = new Set(localMatches.map((m) => m.name.toLowerCase()));
+      const combined = [...localMatches];
+      for (const item of mapped) {
+        if (!seen.has(item.name.toLowerCase())) {
+          combined.push(item);
+          seen.add(item.name.toLowerCase());
+        }
       }
-      return combined.slice(0, 6);
+      if (combined.length > 0) {
+        setBoundedCache(searchCache, cacheKey, combined, MAX_SEARCH_CACHE);
+      }
+      return combined.slice(0, 8);
     } catch {
-      return localMatches.slice(0, 6);
+      return localMatches.slice(0, 8);
     }
   });
 

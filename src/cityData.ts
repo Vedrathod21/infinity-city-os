@@ -3,6 +3,7 @@ import { BBox, haversineM, pointSegmentDistanceM } from "./geo.ts";
 export const NODE_ID = "ICOS-AMD-PILOT";
 export const CITY = "Ahmedabad";
 export const PILOT_AREA = new BBox(23.034, 72.555, 23.044, 72.565);
+export const AHMEDABAD_METRO_AREA = new BBox(22.9, 72.42, 23.16, 72.72);
 
 export type RoadClass = "arterial" | "collector" | "local" | "lane";
 
@@ -119,8 +120,9 @@ export function nearestPoiDistance(lat: number, lon: number): number {
 export function layers() {
   return {
     bbox: PILOT_AREA.asList(),
+    metro_bbox: AHMEDABAD_METRO_AREA.asList(),
     roads: ROADS.map((r) => ({ name: r.name, class: r.class, line: r.line })),
     pois: POIS,
-    note: "Ahmedabad West (Navrangpura / C.G. Road / Law Garden) pilot corridor network.",
+    note: "Verified Ahmedabad West (Navrangpura / C.G. Road / Law Garden) pilot corridor network · Live verified OSM street search across Ahmedabad.",
   };
 }

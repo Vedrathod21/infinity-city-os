@@ -175,10 +175,12 @@ export class RateLimiter {
   private events = new Map<string, number[]>();
   public readonly maxEvents: number;
   public readonly windowS: number;
+  private readonly maxKeys: number;
 
-  constructor(maxEvents = 20, windowS = 3600.0) {
+  constructor(maxEvents = 20, windowS = 3600.0, maxKeys = 10000) {
     this.maxEvents = maxEvents;
     this.windowS = windowS;
+    this.maxKeys = maxKeys;
   }
 
   check(key: string, now: number): void {
@@ -204,11 +206,73 @@ export class RateLimiter {
   }
 
   private prune(key: string, now: number): number[] {
+    if (!this.events.has(key) && this.events.size >= this.maxKeys) {
+      const oldestKey = this.events.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.events.delete(oldestKey);
+      }
+    }
     const q = this.events.get(key) ?? [];
     while (q.length > 0 && q[0] <= now - this.windowS) {
       q.shift();
     }
-    this.events.set(key, q);
+    if (q.length === 0) {
+      this.events.delete(key);
+    } else {
+      this.events.delete(key);
+      this.events.set(key, q);
+    }
     return q;
   }
 }
+
+export class DailyBudgetLimiter {
+  private dayKey = "";
+  private counts = new Map<string, number>();
+
+  private syncDay() {
+    const today = new Date().toISOString().slice(0, 10);
+    if (today !== this.dayKey) {
+      this.dayKey = today;
+      this.counts.clear();
+    }
+  }
+
+  tryConsume(bucket: string, dailyLimit: number): boolean {
+    this.syncDay();
+    const limit = Math.max(0, Math.trunc(dailyLimit));
+    if (limit === 0) return false;
+    const used = this.counts.get(bucket) ?? 0;
+    if (used >= limit) {
+      return false;
+    }
+    this.counts.set(bucket, used + 1);
+    return true;
+  }
+
+  count(bucket: string): number {
+    this.syncDay();
+    return this.counts.get(bucket) ?? 0;
+  }
+
+  remaining(bucket: string, dailyLimit: number): number {
+    this.syncDay();
+    const limit = Math.max(0, Math.trunc(dailyLimit));
+    return Math.max(0, limit - (this.counts.get(bucket) ?? 0));
+  }
+
+  snapshot(): { utc_day: string; counts: Record<string, number> } {
+    this.syncDay();
+    return {
+      utc_day: this.dayKey,
+      counts: Object.fromEntries(this.counts.entries()),
+    };
+  }
+
+  resetForTest(): void {
+    this.dayKey = "";
+    this.counts.clear();
+  }
+}
+
+export const globalQuotaGuard = new DailyBudgetLimiter();
