@@ -1,6 +1,6 @@
-{
-  "model_version": "icos-cv-logreg-0.1.0-synthetic",
-  "feature_names": [
+export const MODEL_WEIGHTS = {
+  model_version: "icos-cv-logreg-0.1.0-synthetic",
+  feature_names: [
     "area_ratio",
     "solidity",
     "circularity",
@@ -8,9 +8,9 @@
     "depth",
     "inner_texture",
     "rim_delta",
-    "fill_extent"
+    "fill_extent",
   ],
-  "mean": [
+  mean: [
     0.12252697348594666,
     0.9055065512657166,
     0.6656902432441711,
@@ -18,9 +18,9 @@
     0.8358137607574463,
     0.35711392760276794,
     -0.723254919052124,
-    0.6864097118377686
+    0.6864097118377686,
   ],
-  "std": [
+  std: [
     0.09623938798904419,
     0.13574816286563873,
     0.20887283980846405,
@@ -28,9 +28,9 @@
     0.248123437166214,
     0.14538417756557465,
     0.721933901309967,
-    0.12382503598928452
+    0.12382503598928452,
   ],
-  "coef": [
+  coef: [
     0.5605157613754272,
     1.650604248046875,
     -0.16741843521595,
@@ -38,13 +38,8 @@
     2.6895530223846436,
     -0.8671076893806458,
     5.478826522827148,
-    -2.1432220935821533
+    -2.1432220935821533,
   ],
-  "intercept": 1.2511616945266724,
-  "threshold": 0.5,
-  "training": {
-    "data": "SYNTHETIC (procedurally generated, not real photographs)",
-    "n_train": 800,
-    "test_accuracy_synthetic": 0.9775
-  }
-}
+  intercept: 1.2511616945266724,
+  threshold: 0.5,
+} as const;

@@ -1,0 +1,5 @@
+{
+  "name": "Infinity City OS — Cloud Dynasty",
+  "description": "Open-source civic infrastructure intelligence: citizen photo + GPS, AI check, duplicate grouping, explainable priority, repair tracking, and independent verification.",
+  "requestFramePermissions": ["geolocation"]
+}
