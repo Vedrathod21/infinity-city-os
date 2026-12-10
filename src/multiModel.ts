@@ -574,11 +574,15 @@ export async function probeFreeTierProviders(sampleJpeg?: Buffer) {
     const t0 = Date.now();
     try {
       const tileResp = await fetch(
-        `https://basemaps.cartocdn.com/rastertiles/voyager/15/22990/14169.png?key=${encodeURIComponent(cartoKey)}`,
+        `https://basemaps.cartocdn.com/rastertiles/voyager/16/45977/28456.png?key=${encodeURIComponent(cartoKey)}`,
         { signal: AbortSignal.timeout(5000) },
       );
       if (!tileResp.ok) {
         throw new Error(`CARTO HTTP ${tileResp.status}`);
+      }
+      const etag = tileResp.headers.get("etag") || "";
+      if (/wm-/i.test(etag)) {
+        throw new Error(`CARTO returned API-key-required watermark (${etag})`);
       }
       const bytes = await tileResp.arrayBuffer();
       return {

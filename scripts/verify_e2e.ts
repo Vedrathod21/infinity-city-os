@@ -203,9 +203,10 @@ async function runLiveServerChecks() {
     const r = await fetch(`${base}${ep}`);
     assert.equal(r.ok, true, `Live endpoint failed: ${ep} -> HTTP ${r.status}`);
     if (ep.includes("/map/tiles/")) {
-      assert.ok((r.headers.get("content-type") || "").includes("image/png"), `Expected PNG tile from ${ep}`);
+      const ct = r.headers.get("content-type") || "";
+      assert.ok(ct.includes("image/png") || ct.includes("image/jpeg"), `Expected image tile from ${ep}`);
       const buf = await r.arrayBuffer();
-      assert.ok(buf.byteLength > 200, `Tile image unexpectedly small at ${ep}`);
+      assert.ok(buf.byteLength > 8000, `Expected full map tile (not watermark) at ${ep}, got ${buf.byteLength}`);
     }
     if (ep.includes("/map/styles/")) {
       const styleJson = (await r.json()) as { version?: number; sources?: unknown };

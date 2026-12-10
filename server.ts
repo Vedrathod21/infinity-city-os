@@ -2,7 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import express, { NextFunction, Request, Response } from "express";
+import express from "express";
+import type { NextFunction, Request, Response } from "express";
 import multer from "multer";
 import sharp from "sharp";
 import * as cityData from "./src/cityData.ts";
@@ -163,39 +164,67 @@ app.get("/api/v1/map/tiles/:style/:z/:x/:y", async (req, res, next) => {
       throw new ValidationError("tile_coords_invalid", "Invalid map tile coordinates.");
     }
 
-    const cacheKey = `${style}/${z}/${x}/${y}${retina}`;
+    const cartoKey = process.env.CARTO_API_KEY?.trim() || "";
+    const cacheKey = `${cartoKey ? "auth" : "fallback"}/${style}/${z}/${x}/${y}${retina}`;
     const cached = tileCache.get(cacheKey);
     if (cached) {
       res.setHeader("Content-Type", cached.contentType);
       res.setHeader("Cache-Control", "public, max-age=86400");
+      res.setHeader("X-Tile-Source", cartoKey ? "carto-authenticated" : "zero-key-fallback");
       res.send(cached.buf);
       return;
     }
 
-    const cartoKey = process.env.CARTO_API_KEY?.trim();
-    const upstream =
-      `https://basemaps.cartocdn.com/rastertiles/${style}/${z}/${x}/${y}${retina}.png` +
-      (cartoKey ? `?key=${encodeURIComponent(cartoKey)}` : "");
+    let buf: Buffer | null = null;
+    let contentType = "image/png";
+    let tileSource = "zero-key-fallback";
 
-    let tileResp: globalThis.Response | null = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        tileResp = await fetch(upstream, {
-          headers: { Accept: "image/png" },
-          signal: AbortSignal.timeout(7000),
-        });
-        if (tileResp.ok) break;
-      } catch (err) {
-        if (attempt === 1) throw err;
+    if (cartoKey) {
+      const upstream = `https://basemaps.cartocdn.com/rastertiles/${style}/${z}/${x}/${y}${retina}.png?key=${encodeURIComponent(cartoKey)}`;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const tileResp = await fetch(upstream, {
+            headers: { Accept: "image/png" },
+            signal: AbortSignal.timeout(7000),
+          });
+          const etag = tileResp.headers.get("etag") || "";
+          if (tileResp.ok && !/wm-/i.test(etag)) {
+            buf = Buffer.from(await tileResp.arrayBuffer());
+            contentType = tileResp.headers.get("content-type") || "image/png";
+            tileSource = "carto-authenticated";
+            break;
+          }
+          if (/wm-/i.test(etag)) {
+            console.warn(`CARTO returned watermark tile (${etag}) for ${style}; falling back to zero-key tiles.`);
+            break;
+          }
+        } catch {
+          // Retry once, then fall back cleanly
+        }
       }
     }
-    if (!tileResp || !tileResp.ok) {
-      res.status(tileResp?.status || 502).json({ error: "tile_upstream_error" });
-      return;
+
+    if (!buf) {
+      const fallbackUrl =
+        style === "dark_all"
+          ? `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`
+          : `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+      const fbResp = await fetch(fallbackUrl, {
+        headers: {
+          Accept: "image/png,image/jpeg,image/*",
+          "User-Agent": "InfinityCityOS/0.1 (Cloud Dynasty Civic Prototype)",
+        },
+        signal: AbortSignal.timeout(7000),
+      });
+      if (!fbResp.ok) {
+        res.status(fbResp.status).json({ error: "tile_upstream_error" });
+        return;
+      }
+      buf = Buffer.from(await fbResp.arrayBuffer());
+      contentType = fbResp.headers.get("content-type") || (style === "dark_all" ? "image/jpeg" : "image/png");
+      tileSource = "zero-key-fallback";
     }
 
-    const buf = Buffer.from(await tileResp.arrayBuffer());
-    const contentType = tileResp.headers.get("content-type") || "image/png";
     if (tileCache.size >= MAX_TILE_CACHE) {
       const oldest = tileCache.keys().next().value;
       if (oldest) tileCache.delete(oldest);
@@ -204,6 +233,7 @@ app.get("/api/v1/map/tiles/:style/:z/:x/:y", async (req, res, next) => {
 
     res.setHeader("Content-Type", contentType);
     res.setHeader("Cache-Control", "public, max-age=86400");
+    res.setHeader("X-Tile-Source", tileSource);
     res.send(buf);
   } catch (err) {
     next(err);
@@ -460,6 +490,10 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: "internal_error" });
 });
 
-app.listen(PORT, HOST, () => {
-  console.log(`Infinity City OS listening on http://${HOST}:${PORT}`);
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, HOST, () => {
+    console.log(`Infinity City OS listening on http://${HOST}:${PORT}`);
+  });
+}
+
+export default app;
