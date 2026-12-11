@@ -11,6 +11,7 @@ import {
   getAhmedabadWeather,
   getFreeApiCatalogStatus,
   getGoogleMapsApiKey,
+  getWeatherAt,
   reverseGeocodeCivic,
   searchCivicPlaces,
 } from "./src/civicContext.ts";
@@ -342,7 +343,6 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
       attribution_id: "gmp_mcp_codeassist_v1_aistudio",
       quota_mode: gmapsKey ? "demo_project" : "leaflet_fallback",
       language: "en",
-      region: "IN",
     });
   });
 
@@ -367,9 +367,13 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
     }
   });
 
-  app.get("/api/v1/digital-twin/segments", async (_req, res, next) => {
+  app.get("/api/v1/digital-twin/segments", async (req, res, next) => {
     try {
       const weather = await getAhmedabadWeather().catch(() => null);
+      if (req.query.scope === "global") {
+        res.json(node.globalDigitalTwinSegments(weather));
+        return;
+      }
       res.json(node.digitalTwinSegments(weather));
     } catch (err) {
       next(err);
@@ -384,8 +388,29 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
     res.json(cityData.layers());
   });
 
-  app.get("/api/v1/city/weather", async (_req, res, next) => {
+  app.get("/api/v1/city/global", async (_req, res, next) => {
     try {
+      const pilotWeather = await getAhmedabadWeather().catch(() => null);
+      res.json(node.globalCorridorsTelemetry(pilotWeather));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get("/api/v1/city/weather", async (req, res, next) => {
+    try {
+      const hasLat = req.query.lat !== undefined;
+      const hasLon = req.query.lon !== undefined;
+      if (hasLat || hasLon) {
+        const lat = Number(req.query.lat);
+        const lon = Number(req.query.lon);
+        const label =
+          typeof req.query.label === "string" && req.query.label.trim()
+            ? req.query.label.trim().slice(0, 140)
+            : undefined;
+        res.json(await getWeatherAt(lat, lon, label));
+        return;
+      }
       res.json(await getAhmedabadWeather());
     } catch (err) {
       next(err);
@@ -443,7 +468,7 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
           ? req.query.name.trim().slice(0, 140)
           : `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
       const roadClass = typeof req.query.road_class === "string" ? req.query.road_class.trim() : undefined;
-      const weather = await getAhmedabadWeather().catch(() => null);
+      const weather = await getWeatherAt(lat, lon, name).catch(() => null);
       res.json(node.corridorTelemetry({ lat, lon, name, roadClass, weather }));
     } catch (err) {
       next(err);
@@ -654,7 +679,7 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
   app.get("/api/v1/open-data/problems.csv", (req, res) => {
     const status = typeof req.query.status === "string" ? req.query.status : null;
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
-    res.setHeader("Content-Disposition", 'attachment; filename="ahmedabad-problems.csv"');
+    res.setHeader("Content-Disposition", 'attachment; filename="global-corridor-problems.csv"');
     res.send(node.problemsCsv(status));
   });
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Report Defect — Infinity City OS</title>
-<meta name="description" content="Submit a citizen road defect photo and live GPS location with automatic EXIF privacy stripping, Gemini multimodal triage, emergency escalation, and offline queue support.">
+<meta name="description" content="Submit a citizen road defect photo and live GPS location to the Infinity City OS global civic network with automatic EXIF privacy stripping, Gemini multimodal triage, and offline queue support.">
 <meta name="theme-color" content="#080F1D">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
@@ -15,8 +15,11 @@
 <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="/static/tokens.css">
 <script>
+  window.__gmpAuthError = false;
   window.gm_authFailure = function () {
-    window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+    if (!window.__gmpAuthError) {
+      window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+    }
   };
   (function () {
     var origErr = console.error;
@@ -25,6 +28,12 @@
       var msg = Array.prototype.slice.call(arguments).map(function (a) { return String(a); }).join(" ");
       if (msg.indexOf("OverQuotaMapError") !== -1 || msg.indexOf("QuotaExceededError") !== -1) {
         window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+      } else if (
+        msg.indexOf("InvalidKeyMapError") !== -1 ||
+        msg.indexOf("ApiNotActivatedMapError") !== -1 ||
+        msg.indexOf("RefererNotAllowedMapError") !== -1
+      ) {
+        window.__gmpAuthError = true;
       }
     };
   })();
@@ -126,7 +135,7 @@
 
 <main id="main-content">
   <div class="hero-controls">
-    <div class="meta-line" id="reportAuthLine">Citizen Observation · Ahmedabad Pilot Corridor</div>
+    <div class="meta-line" id="reportAuthLine">Global Citizen Observation · Active Pilot Node (Ahmedabad West)</div>
     <div style="display:flex;align-items:center;gap:6px" role="group" aria-label="Language selector">
       <button class="btn-ghost active" type="button" data-lang-btn="en">EN</button>
       <button class="btn-ghost" type="button" data-lang-btn="hi">हिन्दी</button>
@@ -269,7 +278,7 @@
         authLine.textContent = `Signed in as ${user.displayName || user.email} · Firestore sync active`;
       } else {
         authBtn.textContent = window.ICOSI18n.t("cta_signin") || "Sign In";
-        authLine.textContent = "Citizen Observation · Ahmedabad Pilot Corridor";
+        authLine.textContent = "Global Citizen Observation · Active Pilot Node (Ahmedabad West)";
       }
     });
     authBtn.addEventListener("click", async () => {

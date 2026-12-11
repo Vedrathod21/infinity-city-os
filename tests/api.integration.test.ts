@@ -260,4 +260,79 @@ describe("HTTP API Integration Tests", () => {
     expect(escRes.body.sla_hours).toBe(4);
     expect(escRes.body.department).toBe("Emergency Response");
   });
+
+  it("serves Live Global Corridor Map layers, telemetry, global search, global weather & global geocode without fake defects", async () => {
+    const app = createApp({ dev: true });
+
+    const layers = await request(app).get("/api/v1/city/layers");
+    expect(layers.status).toBe(200);
+    expect(Array.isArray(layers.body.global_bbox)).toBe(true);
+    expect(layers.body.global_bbox.length).toBe(4);
+    expect(Array.isArray(layers.body.global_corridors)).toBe(true);
+    expect(layers.body.global_corridors.length).toBeGreaterThanOrEqual(13);
+
+    const globalRes = await request(app).get("/api/v1/city/global");
+    expect(globalRes.status).toBe(200);
+    expect(Array.isArray(globalRes.body)).toBe(true);
+    expect(globalRes.body.length).toBeGreaterThanOrEqual(13);
+
+    const pilotNode = globalRes.body.find((c: { id: string }) => c.id === "GLB-AMD-01");
+    expect(pilotNode).toBeTruthy();
+    expect(pilotNode.is_pilot_node).toBe(true);
+    expect(pilotNode.verified_nearby_count).toBeGreaterThanOrEqual(16);
+
+    const tokyo = globalRes.body.find((c: { id: string }) => c.id === "GLB-TYO-09");
+    expect(tokyo).toBeTruthy();
+    expect(tokyo.city).toBe("Tokyo");
+    expect(tokyo.verified_nearby_count).toBe(0);
+    expect(typeof tokyo.risk_score).toBe("number");
+
+    const globalSearch = await request(app).get("/api/v1/city/search?q=Tokyo");
+    expect(globalSearch.status).toBe(200);
+    expect(Array.isArray(globalSearch.body)).toBe(true);
+    expect(globalSearch.body.some((x: { name: string }) => x.name.includes("Tokyo"))).toBe(true);
+
+    const globalGeo = await request(app).get("/api/v1/city/geocode?lat=35.6895&lon=139.7006");
+    expect(globalGeo.status).toBe(200);
+    expect(globalGeo.body.fallback_reason).not.toBe("outside_pilot_area");
+
+    const londonWeather = await request(app).get(
+      "/api/v1/city/weather?lat=51.5074&lon=-0.1225&label=London",
+    );
+    expect(londonWeather.status).toBe(200);
+    expect(londonWeather.body.city).toBe("London");
+
+    const problemsRes = await request(app).get("/api/v1/problems");
+    expect(problemsRes.status).toBe(200);
+    expect(problemsRes.body[0].city).toBe("Ahmedabad");
+    expect(problemsRes.body[0].country).toBe("India");
+    expect(problemsRes.body[0].region).toBe("South Asia");
+
+    const wardsGlobal = await request(app).get("/api/v1/analytics/wards");
+    expect(wardsGlobal.status).toBe(200);
+    expect(wardsGlobal.body.global_corridors_count).toBeGreaterThanOrEqual(13);
+    expect(wardsGlobal.body.regions_count).toBeGreaterThanOrEqual(7);
+    expect(Array.isArray(wardsGlobal.body.global_corridors)).toBe(true);
+    expect(wardsGlobal.body.global_corridors.length).toBeGreaterThanOrEqual(13);
+
+    const predsGlobal = await request(app).get("/api/v1/analytics/predictions");
+    expect(predsGlobal.status).toBe(200);
+    expect(Array.isArray(predsGlobal.body.global_predicted_zones)).toBe(true);
+    expect(predsGlobal.body.global_predicted_zones.length).toBeGreaterThanOrEqual(13);
+
+    const transpGlobal = await request(app).get("/api/v1/analytics/transparency");
+    expect(transpGlobal.status).toBe(200);
+    expect(transpGlobal.body.global_corridors_monitored).toBeGreaterThanOrEqual(13);
+    expect(Array.isArray(transpGlobal.body.global_corridor_board)).toBe(true);
+    expect(transpGlobal.body.global_corridor_board.length).toBeGreaterThanOrEqual(13);
+
+    const twinGlobal = await request(app).get("/api/v1/digital-twin/segments?scope=global");
+    expect(twinGlobal.status).toBe(200);
+    expect(Array.isArray(twinGlobal.body)).toBe(true);
+    expect(twinGlobal.body.length).toBeGreaterThanOrEqual(13);
+    expect(twinGlobal.body[0]).toHaveProperty("pci_score");
+    expect(twinGlobal.body[0]).toHaveProperty("city");
+    expect(twinGlobal.body[0]).toHaveProperty("country");
+    expect(twinGlobal.body[0]).toHaveProperty("region");
+  });
 });

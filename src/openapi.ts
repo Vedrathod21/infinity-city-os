@@ -2,10 +2,10 @@ export function buildOpenApiSpec(serverOrigin = "") {
   return {
     openapi: "3.1.0",
     info: {
-      title: "Infinity City OS — Civic Pothole Intelligence API",
-      version: "0.2.0",
+      title: "Infinity City OS — Global Civic Corridor Intelligence API",
+      version: "0.3.0",
       description:
-        "Open-source geospatial civic triage, duplicate clustering, explainable prioritization, municipal SLA/budget analytics, predictive hotspots, digital twin segments, SHA-256 audit ledger, Open311 v2 compatibility, and Ed25519 federation API.",
+        "Open-source global geospatial civic triage, 13-city benchmark corridor network, duplicate clustering, explainable prioritization, municipal SLA/budget analytics, predictive hotspots, digital twin segments, SHA-256 audit ledger, Open311 v2 compatibility, and Ed25519 federation API.",
       license: {
         name: "MIT",
       },
@@ -31,6 +31,58 @@ export function buildOpenApiSpec(serverOrigin = "") {
         get: {
           summary: "Client map configuration & Maps JS attribution metadata",
           responses: { "200": { description: "Google Maps JS loader settings & mapId" } },
+        },
+      },
+      "/api/v1/city/layers": {
+        get: {
+          summary: "Global bounding box, 13 benchmark global corridors, and pilot network geometry",
+          responses: { "200": { description: "Global & pilot geospatial layer definitions" } },
+        },
+      },
+      "/api/v1/city/global": {
+        get: {
+          summary: "Live risk, moisture, and verified defect telemetry across all 13 global corridors",
+          responses: { "200": { description: "Array of global corridor telemetry rows" } },
+        },
+      },
+      "/api/v1/city/search": {
+        get: {
+          summary: "Global street, corridor, and landmark search via OSM Nominatim + verified corridors",
+          parameters: [{ name: "q", in: "query", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Matching global corridors and geometries" } },
+        },
+      },
+      "/api/v1/city/corridor": {
+        get: {
+          summary: "Live road risk forecast & local Open-Meteo moisture score at any global coordinate",
+          parameters: [
+            { name: "lat", in: "query", required: true, schema: { type: "number" } },
+            { name: "lon", in: "query", required: true, schema: { type: "number" } },
+            { name: "name", in: "query", schema: { type: "string" } },
+            { name: "road_class", in: "query", schema: { type: "string" } },
+          ],
+          responses: { "200": { description: "Corridor risk telemetry & nearby verified counts" } },
+        },
+      },
+      "/api/v1/city/weather": {
+        get: {
+          summary: "Live Open-Meteo precipitation and surface moisture risk for any global coordinate",
+          parameters: [
+            { name: "lat", in: "query", schema: { type: "number" } },
+            { name: "lon", in: "query", schema: { type: "number" } },
+            { name: "label", in: "query", schema: { type: "string" } },
+          ],
+          responses: { "200": { description: "Road surface weather & moisture outlook" } },
+        },
+      },
+      "/api/v1/city/geocode": {
+        get: {
+          summary: "Global reverse geocoding via Google Geocoding v4 / OSM Nominatim",
+          parameters: [
+            { name: "lat", in: "query", required: true, schema: { type: "number" } },
+            { name: "lon", in: "query", required: true, schema: { type: "number" } },
+          ],
+          responses: { "200": { description: "Resolved street, neighbourhood, and display address" } },
         },
       },
       "/api/v1/problems": {

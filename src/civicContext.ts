@@ -1,4 +1,4 @@
-import { AHMEDABAD_METRO_AREA, POIS, ROADS, nearestRoad } from "./cityData.ts";
+import { AHMEDABAD_METRO_AREA, GLOBAL_CORRIDORS, POIS, ROADS, nearestRoad } from "./cityData.ts";
 import type { RoadClass } from "./cityData.ts";
 import { ValidationError } from "./errors.ts";
 import { validCoord } from "./geo.ts";
@@ -9,6 +9,7 @@ const AHMEDABAD_CENTER = { lat: 23.0225, lon: 72.5714 };
 const WEATHER_TTL_MS = 15 * 60 * 1000;
 const NOMINATIM_MIN_INTERVAL_MS = 1100;
 const NOMINATIM_USER_AGENT = "InfinityCityOS/0.1 (Cloud Dynasty Civic Prototype)";
+const MAX_WEATHER_CACHE = 400;
 const MAX_GEOCODE_CACHE = 2000;
 const MAX_SEARCH_CACHE = 1000;
 
@@ -37,7 +38,7 @@ export interface GeocodeResult {
   fallback_reason?: string;
 }
 
-let cachedWeather: { expiresAt: number; value: WeatherContext } | null = null;
+const weatherCache = new Map<string, { expiresAt: number; value: WeatherContext }>();
 const geocodeCache = new Map<string, GeocodeResult>();
 let lastNominatimRequestAt = 0;
 let nominatimQueue: Promise<unknown> = Promise.resolve();
@@ -53,7 +54,8 @@ function setBoundedCache<T>(map: Map<string, T>, key: string, value: T, maxSize:
 export function getGoogleMapsApiKey(): string | null {
   if (process.env.DISABLE_GOOGLE_MAPS === "1") return null;
   const key = process.env.VITE_GOOGLE_MAPS_API_KEY?.trim() || process.env.GOOGLE_MAPS_API_KEY?.trim();
-  return key || null;
+  if (!key || !/^AIza[0-9A-Za-z_-]{20,}$/.test(key)) return null;
+  return key;
 }
 
 export function getGoogleGeocodeDailyLimit(): number {
@@ -91,17 +93,29 @@ function classifyMoistureRisk(
   };
 }
 
-export async function getAhmedabadWeather(): Promise<WeatherContext> {
+export async function getWeatherAt(
+  lat = AHMEDABAD_CENTER.lat,
+  lon = AHMEDABAD_CENTER.lon,
+  cityLabel?: string,
+): Promise<WeatherContext> {
+  if (!validCoord(lat, lon)) {
+    throw new ValidationError("coordinates_invalid", "coordinates_invalid");
+  }
   const now = Date.now();
-  if (cachedWeather && now < cachedWeather.expiresAt) {
-    return { ...cachedWeather.value, source: "open-meteo-cached" };
+  const key = `${lat.toFixed(1)},${lon.toFixed(1)}`;
+  const hit = weatherCache.get(key);
+  if (hit && now < hit.expiresAt) {
+    return { ...hit.value, city: cityLabel || hit.value.city, source: "open-meteo-cached" };
   }
 
+  const label =
+    cityLabel ||
+    (AHMEDABAD_METRO_AREA.contains(lat, lon) ? "Ahmedabad" : `${lat.toFixed(2)}, ${lon.toFixed(2)}`);
   const url =
     `https://api.open-meteo.com/v1/forecast` +
-    `?latitude=${AHMEDABAD_CENTER.lat}&longitude=${AHMEDABAD_CENTER.lon}` +
+    `?latitude=${encodeURIComponent(lat.toFixed(4))}&longitude=${encodeURIComponent(lon.toFixed(4))}` +
     `&current=temperature_2m,precipitation,rain,weather_code` +
-    `&hourly=precipitation_probability&forecast_days=1&timezone=Asia%2FKolkata`;
+    `&hourly=precipitation_probability&forecast_days=1&timezone=auto`;
 
   try {
     const resp = await fetch(url, {
@@ -136,7 +150,7 @@ export async function getAhmedabadWeather(): Promise<WeatherContext> {
     const value: WeatherContext = {
       source: "open-meteo-live",
       fetched_at: new Date(now).toISOString(),
-      city: "Ahmedabad",
+      city: label,
       temperature_c: temp,
       precipitation_mm: precip,
       rain_mm: rain,
@@ -145,12 +159,13 @@ export async function getAhmedabadWeather(): Promise<WeatherContext> {
       road_moisture_risk: moisture.risk,
       monsoon_priority_note: moisture.note,
     };
-    cachedWeather = { expiresAt: now + WEATHER_TTL_MS, value };
+    setBoundedCache(weatherCache, key, { expiresAt: now + WEATHER_TTL_MS, value }, MAX_WEATHER_CACHE);
     return value;
   } catch (err) {
-    if (cachedWeather) {
+    if (hit) {
       return {
-        ...cachedWeather.value,
+        ...hit.value,
+        city: label,
         source: "open-meteo-cached",
         error: err instanceof Error ? err.message : "upstream_error",
       };
@@ -158,7 +173,7 @@ export async function getAhmedabadWeather(): Promise<WeatherContext> {
     return {
       source: "unavailable",
       fetched_at: new Date(now).toISOString(),
-      city: "Ahmedabad",
+      city: label,
       temperature_c: null,
       precipitation_mm: null,
       rain_mm: null,
@@ -169,6 +184,10 @@ export async function getAhmedabadWeather(): Promise<WeatherContext> {
       error: err instanceof Error ? err.message : "fetch_failed",
     };
   }
+}
+
+export async function getAhmedabadWeather(): Promise<WeatherContext> {
+  return getWeatherAt(AHMEDABAD_CENTER.lat, AHMEDABAD_CENTER.lon, "Ahmedabad");
 }
 
 async function tryGoogleReverseGeocode(
@@ -240,7 +259,9 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
   if (!validCoord(lat, lon)) {
     throw new ValidationError("coordinates_invalid", "coordinates_invalid");
   }
+  const inAhmedabad = AHMEDABAD_METRO_AREA.contains(lat, lon);
   const [localRoad] = nearestRoad(lat, lon);
+  const fallbackRoadName = inAhmedabad ? localRoad.name : `Corridor (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
   const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
   const hit = geocodeCache.get(key);
   if (hit) {
@@ -249,11 +270,11 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
 
   let googleQuotaExceeded = false;
   const gmapsKey = getGoogleMapsApiKey();
-  if (gmapsKey && AHMEDABAD_METRO_AREA.contains(lat, lon)) {
+  if (gmapsKey) {
     if (!globalQuotaGuard.tryConsume("google_geocode", getGoogleGeocodeDailyLimit())) {
       googleQuotaExceeded = true;
     } else {
-      const gm = await tryGoogleReverseGeocode(lat, lon, localRoad.name, gmapsKey);
+      const gm = await tryGoogleReverseGeocode(lat, lon, fallbackRoadName, gmapsKey);
       if (gm.quotaExceeded) {
         googleQuotaExceeded = true;
       } else if (gm.result) {
@@ -261,19 +282,6 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
         return gm.result;
       }
     }
-  }
-
-  if (!AHMEDABAD_METRO_AREA.contains(lat, lon)) {
-    return {
-      lat,
-      lon,
-      road: localRoad.name,
-      neighbourhood: null,
-      display_name: null,
-      source: "local-pilot-fallback",
-      quota_exceeded: googleQuotaExceeded || undefined,
-      fallback_reason: "outside_pilot_area",
-    };
   }
 
   const task = nominatimQueue.then(async (): Promise<GeocodeResult> => {
@@ -306,11 +314,15 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
           suburb?: string;
           neighbourhood?: string;
           city_district?: string;
+          city?: string;
+          town?: string;
+          country?: string;
         };
       };
       const addr = data.address ?? {};
-      const road = addr.road || addr.pedestrian || localRoad.name;
-      const neighbourhood = addr.neighbourhood || addr.suburb || addr.city_district || null;
+      const road = addr.road || addr.pedestrian || addr.city || addr.town || fallbackRoadName;
+      const neighbourhood =
+        addr.neighbourhood || addr.suburb || addr.city_district || addr.city || addr.country || null;
       const res: GeocodeResult = {
         lat,
         lon,
@@ -326,7 +338,7 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
       return {
         lat,
         lon,
-        road: localRoad.name,
+        road: fallbackRoadName,
         neighbourhood: null,
         display_name: null,
         source: "local-pilot-fallback",
@@ -434,6 +446,24 @@ export async function searchCivicPlaces(rawQuery: string): Promise<SearchPlaceRe
   }
 
   const localMatches: SearchPlaceResult[] = [];
+  for (const gc of GLOBAL_CORRIDORS) {
+    if (
+      gc.name.toLowerCase().includes(cacheKey) ||
+      gc.city.toLowerCase().includes(cacheKey) ||
+      gc.country.toLowerCase().includes(cacheKey)
+    ) {
+      localMatches.push({
+        name: `${gc.name}, ${gc.city}, ${gc.country}`,
+        lat: gc.lat,
+        lon: gc.lon,
+        type: `${gc.class} global corridor`,
+        road_class: gc.class,
+        bbox: gc.bbox,
+        corridor_lines: [gc.line],
+        source: "local-pilot-verified",
+      });
+    }
+  }
   for (const r of ROADS) {
     if (r.name.toLowerCase().includes(cacheKey) && r.line.length > 0) {
       const mid = r.line[Math.floor(r.line.length / 2)];
@@ -472,8 +502,7 @@ export async function searchCivicPlaces(rawQuery: string): Promise<SearchPlaceRe
 
     const url =
       `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&polygon_geojson=1&addressdetails=1` +
-      `&viewbox=72.42,23.16,72.72,22.90&bounded=1` +
-      `&q=${encodeURIComponent(q + ", Ahmedabad")}`;
+      `&q=${encodeURIComponent(q)}`;
     try {
       const resp = await fetch(url, {
         headers: {
@@ -514,11 +543,16 @@ export async function searchCivicPlaces(rawQuery: string): Promise<SearchPlaceRe
             bbox = lineBounds(lines);
           }
           const osmTypeStr = String(row.type ?? "road");
+          const parts = String(row.display_name ?? "")
+            .split(",")
+            .map((p) => p.trim())
+            .filter(Boolean);
+          const shortDisplay =
+            parts.length > 3
+              ? `${parts.slice(0, 2).join(", ")}, ${parts[parts.length - 1]}`
+              : parts.join(", ");
           return {
-            name: String(row.display_name ?? "")
-              .split(",")
-              .slice(0, 3)
-              .join(","),
+            name: shortDisplay,
             lat,
             lon,
             type: osmTypeStr,
@@ -560,7 +594,7 @@ export function getFreeApiCatalogStatus() {
         tier: "free",
         auth_type: "none",
         endpoint: "https://api.open-meteo.com/v1/forecast",
-        role: "Live Ahmedabad precipitation and monsoon surface-risk context",
+        role: "Live global precipitation and monsoon/moisture surface-risk context",
         cached_ttl_seconds: WEATHER_TTL_MS / 1000,
       },
       {
@@ -568,7 +602,7 @@ export function getFreeApiCatalogStatus() {
         tier: "free",
         auth_type: "none",
         endpoint: "https://nominatim.openstreetmap.org/reverse",
-        role: "Reverse geocoding street names for citizen reports (1 req/s rate-limited)",
+        role: "Global street search and reverse geocoding (1 req/s rate-limited)",
         rate_limit: "1 req/1.1s + grid cache",
       },
     ],

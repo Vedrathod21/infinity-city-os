@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { CITY, NODE_ID, PILOT_AREA, ROAD_CLASSES, ROADS } from "./cityData.ts";
+import { CITY, GLOBAL_CORRIDORS, NODE_ID, PILOT_AREA, ROAD_CLASSES, ROADS } from "./cityData.ts";
 import { PotholeClassifier, bboxFraction, levelForScore } from "./classifier.ts";
 import type { WeatherContext } from "./civicContext.ts";
 import { matchScore } from "./duplicates.ts";
@@ -63,6 +63,10 @@ export interface PublicProblemView {
   last_seen: number;
   road: string;
   road_class: string;
+  city: string;
+  country: string;
+  region: string;
+  corridor_id: string;
   department: string;
   sla_hours: number;
   sla_deadline_ts: number;
@@ -174,6 +178,8 @@ interface AuditEvent {
 interface ContributorStats {
   uid: string;
   display_name: string;
+  city?: string;
+  region?: string;
   points: number;
   reports_count: number;
   verified_count: number;
@@ -365,10 +371,20 @@ export class CityNode {
 
   private seed() {
     const pilotContributors: ContributorStats[] = [
-      { uid: "aarav_west", display_name: "Aarav Patel", points: 325, reports_count: 9, verified_count: 7 },
+      {
+        uid: "aarav_west",
+        display_name: "Aarav Patel",
+        city: "Ahmedabad, IN",
+        region: "South Asia",
+        points: 325,
+        reports_count: 9,
+        verified_count: 7,
+      },
       {
         uid: "meera_navrang",
         display_name: "Meera Shah",
+        city: "Ahmedabad, IN",
+        region: "South Asia",
         points: 240,
         reports_count: 7,
         verified_count: 5,
@@ -376,11 +392,21 @@ export class CityNode {
       {
         uid: "kiran_cgroad",
         display_name: "Kiran Desai",
+        city: "Ahmedabad, IN",
+        region: "South Asia",
         points: 175,
         reports_count: 5,
         verified_count: 4,
       },
-      { uid: "rohan_pilot", display_name: "Rohan Mehta", points: 110, reports_count: 4, verified_count: 2 },
+      {
+        uid: "rohan_pilot",
+        display_name: "Rohan Mehta",
+        city: "Ahmedabad, IN",
+        region: "South Asia",
+        points: 110,
+        reports_count: 4,
+        verified_count: 2,
+      },
     ];
     for (const c of pilotContributors) {
       this.contributors.set(c.uid, c);
@@ -1362,6 +1388,9 @@ export class CityNode {
     const corridors = Array.from(corridorMap.values())
       .map((r) => ({
         corridor: r.corridor,
+        city: this.city,
+        country: "India",
+        region: "South Asia",
         total: r.total,
         open: r.open,
         assigned: r.assigned,
@@ -1381,10 +1410,48 @@ export class CityNode {
       (a, b) => b.pending - a.pending || b.estimated_budget_inr - a.estimated_budget_inr,
     );
 
+    const globalCorridors = this.globalCorridorsTelemetry(null).map((gc) => ({
+      id: gc.id,
+      corridor: gc.name,
+      city: gc.city,
+      country: gc.country,
+      region: gc.region,
+      road_class: gc.road_class,
+      lat: gc.lat,
+      lon: gc.lon,
+      bbox: gc.bbox,
+      line: gc.line,
+      is_pilot_node: gc.is_pilot_node,
+      total: gc.verified_nearby_count,
+      open: gc.is_pilot_node ? pendingCount : 0,
+      assigned: gc.is_pilot_node
+        ? Array.from(this.problems.values()).filter((p) => p.status === ASSIGNED).length
+        : 0,
+      claimed: gc.is_pilot_node
+        ? Array.from(this.problems.values()).filter((p) => p.status === CLAIMED).length
+        : 0,
+      verified: gc.is_pilot_node ? resolvedCount : 0,
+      sla_breached: gc.is_pilot_node ? slaBreachedCount : 0,
+      estimated_cost_inr: gc.is_pilot_node ? totalBudgetInr : 0,
+      risk_score: gc.risk_score,
+      risk_band: gc.risk_band,
+      predicted_window_days: gc.predicted_window_days,
+      mean_priority: gc.is_pilot_node
+        ? Math.round(
+            (Array.from(this.problems.values()).reduce((acc, p) => acc + p.priority, 0) /
+              Math.max(this.problems.size, 1)) *
+              10,
+          ) / 10
+        : gc.risk_score,
+    }));
+
     return {
       node_id: this.nodeId,
       city: this.city,
+      global_corridors_count: GLOBAL_CORRIDORS.length,
+      regions_count: new Set(GLOBAL_CORRIDORS.map((g) => g.region)).size,
       corridors,
+      global_corridors: globalCorridors,
       departments,
       heatmap_points: heatmapPoints,
       active_total: heatmapPoints.length,
@@ -1421,17 +1488,36 @@ export class CityNode {
     const wardLeaderboard = analytics.corridors
       .map((c) => ({
         ward: c.corridor,
+        city: c.city,
+        country: c.country,
+        region: c.region,
         resolved: c.verified,
         total: c.total,
         resolution_rate_pct: c.total > 0 ? Math.round((c.verified / c.total) * 1000) / 10 : 0,
         pending: c.total - c.verified,
-        estimated_budget_inr: c.estimated_cost_inr,
+        estimated_cost_inr: c.estimated_cost_inr,
       }))
       .sort((a, b) => b.resolution_rate_pct - a.resolution_rate_pct || b.resolved - a.resolved);
+
+    const globalCorridorBoard = analytics.global_corridors.map((gc) => ({
+      id: gc.id,
+      ward: gc.corridor,
+      city: gc.city,
+      country: gc.country,
+      region: gc.region,
+      resolved: gc.verified,
+      pending: gc.open,
+      total: gc.total,
+      resolution_rate_pct: gc.total > 0 ? Math.round((gc.verified / gc.total) * 1000) / 10 : null,
+      risk_score: gc.risk_score,
+      is_pilot_node: gc.is_pilot_node,
+    }));
 
     return {
       node_id: this.nodeId,
       city: this.city,
+      global_corridors_monitored: GLOBAL_CORRIDORS.length,
+      regions_covered: new Set(GLOBAL_CORRIDORS.map((g) => g.region)).size,
       total_mapped: total,
       resolved_count: analytics.resolved_count,
       pending_count: analytics.pending_count,
@@ -1442,6 +1528,7 @@ export class CityNode {
       total_estimated_budget_inr: analytics.estimated_budget_inr,
       repeat_failures_total: analytics.repeat_failures,
       ward_leaderboard: wardLeaderboard,
+      global_corridor_board: globalCorridorBoard,
       departments: analytics.departments,
     };
   }
@@ -1485,6 +1572,9 @@ export class CityNode {
 
       return {
         corridor: road.name,
+        city: this.city,
+        country: "India",
+        region: "South Asia",
         road_class: road.class,
         lat: round5(mid[0]),
         lon: round5(mid[1]),
@@ -1496,6 +1586,27 @@ export class CityNode {
       };
     }).sort((a, b) => b.risk_score - a.risk_score);
 
+    const globalPredictedZones = this.globalCorridorsTelemetry(weather)
+      .map((gc) => ({
+        id: gc.id,
+        corridor: gc.name,
+        city: gc.city,
+        country: gc.country,
+        region: gc.region,
+        road_class: gc.road_class,
+        lat: gc.lat,
+        lon: gc.lon,
+        bbox: gc.bbox,
+        is_pilot_node: gc.is_pilot_node,
+        risk_score: gc.risk_score,
+        risk_band: gc.risk_band,
+        predicted_window_days: gc.predicted_window_days,
+        verified_nearby_count: gc.verified_nearby_count,
+        recommended_preventive_budget_inr: Math.round((18000 + gc.risk_score * 500) / 500) * 500,
+        drivers: gc.drivers,
+      }))
+      .sort((a, b) => b.risk_score - a.risk_score);
+
     return {
       generated_at: new Date().toISOString(),
       moisture_risk: moistureRisk,
@@ -1503,6 +1614,7 @@ export class CityNode {
         weather?.monsoon_priority_note ||
         "Combining historical defect clustering, traffic load class, repeat-failure history, and surface moisture.",
       predicted_zones: predictedZones,
+      global_predicted_zones: globalPredictedZones,
     };
   }
 
@@ -1526,6 +1638,9 @@ export class CityNode {
 
       return {
         name: road.name,
+        city: this.city,
+        country: "India",
+        region: "South Asia",
         road_class: road.class,
         line: road.line,
         pci_score: pciScore,
@@ -1536,6 +1651,48 @@ export class CityNode {
         sla_breached: slaBreached,
         next_30d_risk: pred?.risk_score ?? 40,
         estimated_repair_inr: active.reduce((acc, p) => acc + p.estimated_cost_inr, 0),
+      };
+    });
+  }
+
+  globalDigitalTwinSegments(weather?: WeatherContext | null) {
+    const globalList = this.globalCorridorsTelemetry(weather);
+    const activePilotProblems = Array.from(this.problems.values()).filter((p) => p.status !== DONE);
+    const pilotResolved = this.problems.size - activePilotProblems.length;
+    const now = this.clock();
+
+    return globalList.map((gc) => {
+      const isPilot = Boolean(gc.is_pilot_node);
+      const emergencyCount = isPilot ? activePilotProblems.filter((p) => p.is_emergency).length : 0;
+      const slaBreached = isPilot
+        ? activePilotProblems.filter((p) => now > p.first_seen + p.sla_hours * 3600).length
+        : 0;
+      const pciScore = isPilot
+        ? Math.max(24, Math.min(96, 94 - activePilotProblems.length * 4))
+        : Math.max(38, Math.min(94, Math.round(98 - gc.risk_score * 0.65)));
+
+      return {
+        id: gc.id,
+        name: gc.name,
+        city: gc.city,
+        country: gc.country,
+        region: gc.region,
+        road_class: gc.road_class,
+        lat: gc.lat,
+        lon: gc.lon,
+        bbox: gc.bbox,
+        line: gc.line,
+        is_pilot_node: isPilot,
+        pci_score: pciScore,
+        condition_band: pciScore >= 75 ? "good" : pciScore >= 50 ? "fair" : "critical",
+        active_defects: gc.active_nearby_count,
+        resolved_defects: isPilot ? pilotResolved : 0,
+        emergency_count: emergencyCount,
+        sla_breached: slaBreached,
+        next_30d_risk: gc.risk_score,
+        estimated_repair_inr: isPilot
+          ? activePilotProblems.reduce((acc, p) => acc + p.estimated_cost_inr, 0)
+          : 0,
       };
     });
   }
@@ -1608,11 +1765,50 @@ export class CityNode {
     };
   }
 
+  globalCorridorsTelemetry(pilotWeather?: WeatherContext | null) {
+    return GLOBAL_CORRIDORS.map((gc) => {
+      const t = this.corridorTelemetry({
+        lat: gc.lat,
+        lon: gc.lon,
+        name: `${gc.name}, ${gc.city}`,
+        roadClass: gc.class,
+        weather: gc.is_pilot_node ? pilotWeather : null,
+      });
+      const isPilot = Boolean(gc.is_pilot_node);
+      const pilotActive = isPilot
+        ? Array.from(this.problems.values()).filter((p) => p.status !== DONE).length
+        : t.active_nearby_count;
+      const pilotVerified = isPilot ? this.problems.size : t.verified_nearby_count;
+      return {
+        id: gc.id,
+        name: gc.name,
+        corridor: `${gc.name}, ${gc.city}`,
+        city: gc.city,
+        country: gc.country,
+        region: gc.region,
+        road_class: gc.class,
+        lat: gc.lat,
+        lon: gc.lon,
+        bbox: gc.bbox,
+        line: gc.line,
+        is_pilot_node: isPilot,
+        risk_score: t.risk_score,
+        risk_band: t.risk_band,
+        predicted_window_days: t.predicted_window_days,
+        verified_nearby_count: pilotVerified,
+        active_nearby_count: pilotActive,
+        drivers: t.drivers,
+      };
+    });
+  }
+
   leaderboard() {
     return Array.from(this.contributors.values())
       .map((c) => ({
         uid: c.uid,
         display_name: c.display_name,
+        city: c.city || `${this.city}, IN`,
+        region: c.region || "South Asia",
         points: c.points,
         badge: badgeForPoints(c.points),
         reports_count: c.reports_count,
@@ -1679,9 +1875,36 @@ export class CityNode {
     };
   }
 
+  private nearestCorridorMeta(lat: number, lon: number) {
+    let best = GLOBAL_CORRIDORS[0];
+    let bestDist = Infinity;
+    for (const gc of GLOBAL_CORRIDORS) {
+      const d = haversineM(lat, lon, gc.lat, gc.lon);
+      if (d < bestDist) {
+        bestDist = d;
+        best = gc;
+      }
+    }
+    if (best && bestDist <= 50_000) {
+      return {
+        corridor_id: best.id,
+        city: best.city,
+        country: best.country,
+        region: best.region,
+      };
+    }
+    return {
+      corridor_id: "GLB-AMD-01",
+      city: this.city,
+      country: "India",
+      region: "South Asia",
+    };
+  }
+
   publicView(p: StoredProblem): PublicProblemView {
     const now = this.clock();
     const deadlineTs = p.first_seen + p.sla_hours * 3600;
+    const meta = this.nearestCorridorMeta(p.lat, p.lon);
     return {
       id: p.id,
       category: p.category,
@@ -1699,6 +1922,10 @@ export class CityNode {
       last_seen: p.last_seen,
       road: p.road_name,
       road_class: p.road_class,
+      city: meta.city,
+      country: meta.country,
+      region: meta.region,
+      corridor_id: meta.corridor_id,
       department: p.department,
       sla_hours: p.sla_hours,
       sla_deadline_ts: deadlineTs,

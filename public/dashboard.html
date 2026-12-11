@@ -17,9 +17,12 @@
 <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="/static/tokens.css">
 <script>
-  // Early Google Maps Demo-Key Quota Defense (Tier 1)
+  // Early Google Maps Demo-Key Quota & Auth Defense (Tier 1)
+  window.__gmpAuthError = false;
   window.gm_authFailure = function () {
-    window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+    if (!window.__gmpAuthError) {
+      window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+    }
   };
   (function () {
     var origErr = console.error;
@@ -28,6 +31,13 @@
       var msg = Array.prototype.slice.call(arguments).map(function (a) { return String(a); }).join(" ");
       if (msg.indexOf("OverQuotaMapError") !== -1 || msg.indexOf("QuotaExceededError") !== -1) {
         window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+      } else if (
+        msg.indexOf("InvalidKeyMapError") !== -1 ||
+        msg.indexOf("ApiNotActivatedMapError") !== -1 ||
+        msg.indexOf("RefererNotAllowedMapError") !== -1
+      ) {
+        window.__gmpAuthError = true;
+        window.dispatchEvent(new CustomEvent("gmp-auth-error"));
       }
     };
   })();
@@ -421,7 +431,7 @@
 <main id="main-content">
   <div class="wrap hero">
     <div class="hero-top-meta">
-      <div class="meta-line" id="nodeLabel">Cloud Dynasty · Ahmedabad Pilot Node</div>
+      <div class="meta-line" id="nodeLabel">Cloud Dynasty · Global Corridor Network (Ahmedabad Pilot Node)</div>
       <div class="lang-bar">
         <span class="meta-line" id="authStatusLine" style="margin-right:6px"></span>
         <div role="group" aria-label="Language switcher" style="display:inline-flex;gap:4px">
@@ -444,23 +454,23 @@
             <span class="context-title">Live Location Data</span>
             <button class="btn-ghost" id="trackToggleBtn" type="button" style="padding:4px 10px;min-height:28px;font-size:12px">Track Off</button>
           </div>
-          <div class="meta-line" id="liveCoords">23.03900° N, 72.56000° E · Pilot center</div>
-          <div style="font-size:13px;color:var(--cd-silver)" id="livePlace">Click "Use Live GPS" to anchor your position and nearest road hazard.</div>
+          <div class="meta-line" id="liveCoords">20.00000° N, 15.00000° E · Global network view</div>
+          <div style="font-size:13px;color:var(--cd-silver)" id="livePlace">Global corridor network active · Click "Use Live GPS" to anchor your position.</div>
         </div>
         <div class="panel context-block">
           <div class="context-head">
             <span class="context-title">Road Surface &amp; Weather</span>
             <span class="meta-line" id="weatherSource">Open-Meteo</span>
           </div>
-          <div class="meta-line" id="weatherMetrics">Loading Ahmedabad conditions…</div>
+          <div class="meta-line" id="weatherMetrics">Loading global corridor conditions…</div>
           <div style="font-size:13px;color:var(--cd-silver)" id="weatherNote">Checking precipitation risk for asphalt priority.</div>
         </div>
       </div>
     </div>
 
     <div class="kpi-strip" id="stats">
-      <div class="kpi-cell"><div class="num">—</div><div class="kpi-label">Problems mapped</div></div>
-      <div class="kpi-cell"><div class="num">—</div><div class="kpi-label">Accepted reports</div></div>
+      <div class="kpi-cell"><div class="num">—</div><div class="kpi-label">Verified defects mapped</div></div>
+      <div class="kpi-cell"><div class="num">—</div><div class="kpi-label">Global corridors monitored</div></div>
       <div class="kpi-cell"><div class="num">—</div><div class="kpi-label">Verified repairs</div></div>
       <div class="kpi-cell"><div class="num">—</div><div class="kpi-label">Audit ledger intact</div></div>
     </div>
@@ -471,19 +481,20 @@
       <div class="section-bar">
         <div>
           <div class="meta-line" data-i18n="sec_map_meta">01 · Geospatial Command Canvas</div>
-          <h2 class="h2" style="margin-top:4px" data-i18n="sec_map_title">Live Ahmedabad Corridor Map</h2>
+          <h2 class="h2" style="margin-top:4px" data-i18n="sec_map_title">Live Global Corridor Map</h2>
         </div>
         <div class="toolbar-groups">
           <button class="btn-ghost active" id="toggleHeatmapBtn" type="button" aria-pressed="true" data-i18n="btn_heatmap">Heatmap</button>
           <button class="btn-ghost active" id="togglePredictBtn" type="button" aria-pressed="true">Predicted Risk</button>
-          <button class="btn-ghost active" id="toggleCorridorsBtn" type="button" aria-pressed="true" data-i18n="btn_corridors">Pilot Corridors</button>
-          <button class="btn-ghost" id="fitPilotBtn" type="button" data-i18n="btn_fit">Fit Bounds</button>
+          <button class="btn-ghost active" id="toggleCorridorsBtn" type="button" aria-pressed="true" data-i18n="btn_corridors">Global Corridors</button>
+          <button class="btn-ghost" id="fitPilotNodeBtn" type="button" data-i18n="btn_pilot_node">Pilot Node</button>
+          <button class="btn-ghost" id="fitPilotBtn" type="button" data-i18n="btn_fit">Fit Global</button>
         </div>
       </div>
 
       <div class="map-toolbar">
         <form class="search-form" id="searchForm">
-          <input id="searchInput" type="search" placeholder="Search Ahmedabad street or landmark (e.g. CG Road, School)…" aria-label="Search Ahmedabad street or landmark" autocomplete="off">
+          <input id="searchInput" type="search" placeholder="Search any city, street, or corridor worldwide (e.g. Broadway NY, Tokyo, CG Road)…" aria-label="Search any global city, street, or landmark" autocomplete="off">
           <button class="btn-ghost" type="submit">Locate</button>
           <div class="search-results" id="searchResults" role="listbox"></div>
         </form>
@@ -508,10 +519,10 @@
 
       <div class="map-workspace">
         <div class="panel map-stage">
-          <p id="mapHelp" class="sr-only">Interactive geospatial map of Ahmedabad road defects. Focus this region and use arrow keys to pan, plus or minus to zoom, and square brackets [ or ] to step through mapped problems.</p>
+          <p id="mapHelp" class="sr-only">Interactive global geospatial corridor map and Ahmedabad pilot road defect view. Focus this region and use arrow keys to pan, plus or minus to zoom, and square brackets [ or ] to step through mapped problems.</p>
           <div class="map-canvas-wrap">
-            <div id="leafletMap" role="region" aria-label="Interactive geospatial pothole map" aria-describedby="mapHelp" tabindex="0"></div>
-            <div id="googleMap" role="region" aria-label="Google Maps Platform Ahmedabad defect view" tabindex="0"></div>
+            <div id="leafletMap" role="region" aria-label="Interactive global geospatial corridor map" aria-describedby="mapHelp" tabindex="0"></div>
+            <div id="googleMap" role="region" aria-label="Google Maps Platform Global Corridor Map" tabindex="0"></div>
           </div>
           <div class="map-legend">
             <div class="legend-items" id="legend"></div>
@@ -538,8 +549,20 @@
           <h2 class="h2" style="margin-top:4px" data-i18n="sec_queue_title">Prioritized Repair Queue</h2>
         </div>
         <div class="queue-controls">
-          <input id="queueFilter" type="search" placeholder="Filter by ID, road, or department…" aria-label="Filter repair queue" style="width:240px">
-          <select id="queueSort" aria-label="Sort repair queue" style="width:210px">
+          <input id="queueFilter" type="search" placeholder="Filter by ID, city, road, or department…" aria-label="Filter repair queue" style="width:230px">
+          <select id="queueRegionFilter" aria-label="Filter repair queue by global region" style="width:205px">
+            <option value="ALL">Region: All Regions (Global)</option>
+            <option value="South Asia">Region: South Asia</option>
+            <option value="Europe">Region: Europe</option>
+            <option value="North America">Region: North America</option>
+            <option value="South America">Region: South America</option>
+            <option value="East Asia">Region: East Asia</option>
+            <option value="Southeast Asia">Region: Southeast Asia</option>
+            <option value="Middle East">Region: Middle East</option>
+            <option value="Africa">Region: Africa</option>
+            <option value="Oceania">Region: Oceania</option>
+          </select>
+          <select id="queueSort" aria-label="Sort repair queue" style="width:195px">
             <option value="priority">Sort: Highest Priority</option>
             <option value="distance">Sort: Nearest to GPS</option>
             <option value="reporters">Sort: Most Reporters</option>
@@ -549,12 +572,12 @@
 
       <div class="panel" style="overflow-x:auto">
         <table id="ptable">
-          <caption class="sr-only">Prioritized Ahmedabad road defects sorted by risk score, distance, or reporter count</caption>
+          <caption class="sr-only">Prioritized global network road defects sorted by risk score, distance, or reporter count</caption>
           <thead>
             <tr>
               <th scope="col">Rank</th>
               <th scope="col">Problem &amp; Type</th>
-              <th scope="col">Corridor / Road</th>
+              <th scope="col">Corridor, City &amp; Road</th>
               <th scope="col">Status &amp; SLA</th>
               <th scope="col">Department</th>
               <th scope="col">Evidence &amp; Votes</th>
@@ -565,22 +588,28 @@
           <tbody></tbody>
         </table>
       </div>
-      <p class="meta-line" style="margin-top:12px">Priority uses an explainable 6-factor weighted model plus emergency override: severity, road importance, safety exposure, recurrence, evidence, and age.</p>
+      <p class="meta-line" style="margin-top:12px">Priority uses an explainable 6-factor weighted model plus emergency override: severity, road importance, safety exposure, recurrence, evidence, and age. Only verified field/node records are listed.</p>
 
       <div style="margin-top:28px">
-        <div class="meta-line" data-i18n="sec_wards_meta" style="margin-bottom:10px">Ward &amp; Corridor Density Analytics</div>
+        <div class="section-bar" style="margin-bottom:10px">
+          <div class="meta-line" data-i18n="sec_wards_meta">Global Corridor &amp; Regional Density Analytics</div>
+          <div class="seg-group" id="corridorAnalyticsScope" role="group" aria-label="Corridor analytics scope">
+            <button class="seg-btn active" type="button" data-scope="global">Global Corridors (13)</button>
+            <button class="seg-btn" type="button" data-scope="pilot">Pilot Streets (5)</button>
+          </div>
+        </div>
         <div class="panel" style="overflow-x:auto">
           <table id="wardsTable">
-            <caption class="sr-only">Corridor-level summary of open, assigned, claimed, verified repairs, budget estimate, and mean priority</caption>
+            <caption class="sr-only">Global and pilot corridor analytics: verified defects, open queues, SLA breaches, budget, and risk priority</caption>
             <thead>
               <tr>
-                <th scope="col">Corridor / Ward Segment</th>
-                <th scope="col" style="text-align:right">Total</th>
-                <th scope="col" style="text-align:right">Open / Reopened</th>
-                <th scope="col" style="text-align:right">Claimed</th>
+                <th scope="col">Corridor &amp; City</th>
+                <th scope="col">Region</th>
                 <th scope="col" style="text-align:right">Verified</th>
+                <th scope="col" style="text-align:right">Open</th>
+                <th scope="col" style="text-align:right">Claimed</th>
                 <th scope="col" style="text-align:right">SLA Breaches</th>
-                <th scope="col" style="text-align:right">Est. Budget (INR)</th>
+                <th scope="col" style="text-align:right">Risk Score</th>
                 <th scope="col" style="text-align:right">Mean Priority</th>
               </tr>
             </thead>
@@ -598,7 +627,7 @@
           <div class="meta-line" data-i18n="sec_authority_meta">02B · Municipal SLA, Budget &amp; Department Routing</div>
           <h2 class="h2" style="margin-top:4px" data-i18n="sec_authority_title">Authority &amp; Budget Command</h2>
         </div>
-        <div class="meta-line" id="budgetNote">Live ward repair budget &amp; SLA compliance calculator</div>
+        <div class="meta-line" id="budgetNote">Global corridor monitoring (13 hubs · 9 regions) · Active municipal SLA &amp; budget calculator</div>
       </div>
 
       <div class="summary-strip-4" id="authorityCards"></div>
@@ -623,7 +652,7 @@
       <div class="panel" style="overflow-x:auto;margin-top:16px">
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid var(--cd-border)">
           <span class="context-title" data-i18n="sec_equity_title">Corridor Equity &amp; Priority Calibration</span>
-          <span class="meta-line" id="equityCalibrationNote">Comparing time-to-repair across arterial, connector &amp; local lanes…</span>
+          <span class="meta-line" id="equityCalibrationNote">Benchmarking time-to-repair across arterial, connector &amp; local classes globally…</span>
         </div>
         <table id="equityTable">
           <caption class="sr-only">Road-class resolution equity, time-to-repair median hours, and priority calibration</caption>
@@ -656,18 +685,24 @@
       <div class="section-bar">
         <div>
           <div class="meta-line" data-i18n="sec_twin_meta">03B · Predictive Hotspots &amp; Isometric Digital Twin</div>
-          <h2 class="h2" style="margin-top:4px" data-i18n="sec_twin_title">Road Condition Twin &amp; 30-Day Risk</h2>
+          <h2 class="h2" style="margin-top:4px" data-i18n="sec_twin_title">Global Corridor Twin &amp; 30-Day Risk</h2>
         </div>
-        <div class="meta-line" id="predictMoistureNote">Evaluating moisture, traffic &amp; repeat-failure indices…</div>
+        <div class="meta-line" id="predictMoistureNote">Evaluating global moisture, traffic &amp; repeat-failure indices…</div>
       </div>
 
       <div class="twin-grid">
         <div class="panel twin-canvas">
-          <div class="context-head" style="margin-bottom:10px">
-            <span class="context-title">Ahmedabad Isometric Road Twin (Pavement Condition Index)</span>
-            <span class="meta-line" id="twinSegmentSelected">Click segment to inspect</span>
+          <div class="context-head" style="flex-wrap:wrap;margin-bottom:10px">
+            <div>
+              <span class="context-title" id="twinCanvasTitle">Global Corridor Isometric Road Twin (PCI)</span>
+              <div class="meta-line" id="twinSegmentSelected" style="margin-top:2px">Click segment to inspect &amp; focus map</div>
+            </div>
+            <div class="seg-group" id="twinScopeSwitch" role="group" aria-label="Digital twin scope">
+              <button class="seg-btn active" type="button" data-scope="global">Global Corridors (13)</button>
+              <button class="seg-btn" type="button" data-scope="pilot">Pilot Streets (7)</button>
+            </div>
           </div>
-          <svg id="digitalTwinSvg" class="twin-svg" viewBox="0 0 640 330" role="img" aria-label="Isometric digital twin of Ahmedabad pilot road segments color-coded by Pavement Condition Index"></svg>
+          <svg id="digitalTwinSvg" class="twin-svg" viewBox="0 0 640 410" role="img" aria-label="Isometric digital twin of monitored global road corridors color-coded by Pavement Condition Index"></svg>
           <div class="meta-line" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px">
             <span><i class="swatch" style="background:#3BA776;margin-right:5px"></i>PCI 75–100 (Good)</span>
             <span><i class="swatch" style="background:#C8A96B;margin-right:5px"></i>PCI 50–74 (Fair)</span>
@@ -677,13 +712,13 @@
 
         <div class="panel" style="overflow-x:auto">
           <table id="predTable">
-            <caption class="sr-only">Predictive 30-day hotspot risk forecast per road corridor</caption>
+            <caption class="sr-only">Predictive 30-day hotspot risk forecast across monitored global corridors</caption>
             <thead>
               <tr>
-                <th scope="col">Corridor</th>
+                <th scope="col">Corridor &amp; City</th>
                 <th scope="col" style="text-align:right">Risk</th>
                 <th scope="col" style="text-align:right">Window</th>
-                <th scope="col" style="text-align:right">Preventive Budget</th>
+                <th scope="col" style="text-align:right">Preventive Benchmark</th>
                 <th scope="col">Primary Drivers</th>
               </tr>
             </thead>
@@ -743,13 +778,13 @@
         <div class="lb-grid">
           <div class="panel" style="overflow-x:auto">
             <table id="wardLbTable">
-              <caption class="sr-only">Public ward resolution rate leaderboard</caption>
+              <caption class="sr-only">Global corridor and pilot node transparency resolution rate leaderboard</caption>
               <thead>
                 <tr>
-                  <th scope="col">Ward / Corridor</th>
-                  <th scope="col" style="text-align:right">Resolved</th>
-                  <th scope="col" style="text-align:right">Pending</th>
-                  <th scope="col" style="text-align:right">Resolution Rate</th>
+                  <th scope="col">Corridor &amp; City</th>
+                  <th scope="col" style="text-align:right">Verified Fixed</th>
+                  <th scope="col" style="text-align:right">Active / Open</th>
+                  <th scope="col" style="text-align:right">Resolution / Risk</th>
                 </tr>
               </thead>
               <tbody></tbody>
@@ -835,14 +870,17 @@
     mapConfig: null,
     statusFilter: "ALL",
     queueQuery: "",
+    queueRegion: "ALL",
     queueSort: "priority",
+    wardsScope: "global",
+    twinScope: "global",
     selectedId: new URLSearchParams(window.location.search).get("problem") || null,
     basemap: "voyager",
     showCorridors: true,
     showHeatmap: true,
     showPredictions: true,
     searchedCorridor: null,
-    userLoc: { lat: 23.039, lon: 72.56, accuracy: null, isLive: false, street: "Ahmedabad Pilot Center" },
+    userLoc: { lat: 23.039, lon: 72.56, accuracy: null, isLive: false, street: "Active Pilot Node · Ahmedabad West" },
     watchId: null,
     map: null,
     gmap: null,
@@ -869,7 +907,16 @@
       setBasemap("voyager");
     }
   }
+  function handleGoogleMapsAuthError() {
+    state.placesQuotaHalted = true;
+    const gBtn = document.getElementById("gmapLayerBtn");
+    if (gBtn) gBtn.style.display = "none";
+    if (state.basemap === "google" && state.map) {
+      setBasemap("voyager");
+    }
+  }
   window.addEventListener("gmp-quota-exceeded", showQuotaBanner);
+  window.addEventListener("gmp-auth-error", handleGoogleMapsAuthError);
 
   window.ICOSI18n.applyI18n();
   window.ICOSPwa.initPwaUi("installAppBtn", "offlineBanner");
@@ -983,8 +1030,9 @@
 
   async function loadAll() {
     if (snap) return snap;
-    const [layers, problems, stats, weather, stack, analytics, mapConfig, transparency, predictions, twin, leaderboard, equity, peers] = await Promise.all([
+    const [layers, globalCorridors, problems, stats, weather, stack, analytics, mapConfig, transparency, predictions, twin, globalTwin, leaderboard, equity, peers] = await Promise.all([
       fetch("/api/v1/city/layers").then((r) => r.json()),
+      fetch("/api/v1/city/global").then((r) => r.json()).catch(() => []),
       fetch("/api/v1/problems").then((r) => r.json()),
       fetch("/api/v1/stats").then((r) => r.json()),
       fetch("/api/v1/city/weather").then((r) => r.json()).catch(() => null),
@@ -994,11 +1042,12 @@
       fetch("/api/v1/analytics/transparency").then((r) => r.json()).catch(() => null),
       fetch("/api/v1/analytics/predictions").then((r) => r.json()).catch(() => null),
       fetch("/api/v1/digital-twin/segments").then((r) => r.json()).catch(() => []),
+      fetch("/api/v1/digital-twin/segments?scope=global").then((r) => r.json()).catch(() => []),
       fetch("/api/v1/leaderboard").then((r) => r.json()).catch(() => []),
       fetch("/api/v1/analytics/equity").then((r) => r.json()).catch(() => null),
       fetch("/api/v1/federation/peers").then((r) => r.json()).catch(() => []),
     ]);
-    return { layers, problems, stats, weather, stack, analytics, mapConfig, transparency, predictions, twin, leaderboard, equity, peers, details: {}, live: true };
+    return { layers, globalCorridors, problems, stats, weather, stack, analytics, mapConfig, transparency, predictions, twin, globalTwin, leaderboard, equity, peers, details: {}, live: true };
   }
 
   function bootstrapGoogleMaps(cfg) {
@@ -1011,7 +1060,11 @@
         u = () => h || (h = new Promise(async (f, n) => {
           await (a = m.createElement("script"));
           e.set("libraries", [...r] + "");
-          for (k in g) e.set(k.replace(/[A-Z]/g, (t) => "_" + t[0].toLowerCase()), g[k]);
+          for (k in g) {
+            if (g[k] !== undefined && g[k] !== null && g[k] !== "") {
+              e.set(k.replace(/[A-Z]/g, (t) => "_" + t[0].toLowerCase()), g[k]);
+            }
+          }
           e.set("callback", c + ".maps." + q);
           a.src = "https://maps." + c + "apis.com/maps/api/js?" + e;
           d[q] = f;
@@ -1026,10 +1079,11 @@
       key: cfg.google_maps_api_key,
       v: "weekly",
       language: cfg.language || "en",
-      region: cfg.region || "IN",
+      ...(cfg.region ? { region: cfg.region } : {}),
     });
   }
 
+  let gmapLibsCache = null;
   async function ensureGoogleMap() {
     if (state.gmap) return state.gmap;
     if (!state.mapConfig?.google_maps_api_key) return null;
@@ -1037,13 +1091,22 @@
     try {
       const { Map } = await window.google.maps.importLibrary("maps");
       const gmap = new Map(document.getElementById("googleMap"), {
-        center: { lat: 23.039, lng: 72.56 },
-        zoom: 14,
+        center: { lat: 20, lng: 15 },
+        zoom: 2,
+        minZoom: 2,
+        renderingType: "VECTOR",
         mapId: state.mapConfig.map_id || "DEMO_MAP_ID",
         internalUsageAttributionIds: ["gmp_mcp_codeassist_v1_aistudio"],
         mapTypeControl: false,
         streetViewControl: true,
         fullscreenControl: false,
+      });
+      let zoomTimer = null;
+      gmap.addListener("zoom_changed", () => {
+        clearTimeout(zoomTimer);
+        zoomTimer = setTimeout(() => {
+          if (state.basemap === "google") renderGoogleOverlays();
+        }, 160);
       });
       state.gmap = gmap;
       return gmap;
@@ -1092,6 +1155,21 @@
     return base;
   }
 
+  function selectGlobalCorridor(gc) {
+    if (!gc) return;
+    if (searchInput) searchInput.value = `${gc.name}, ${gc.city}`;
+    return applySearchedCorridor({
+      name: `${gc.name}, ${gc.city}, ${gc.country}`,
+      type: `${gc.road_class || gc.class} global corridor`,
+      road_class: gc.road_class || gc.class,
+      lat: gc.lat,
+      lon: gc.lon,
+      bbox: gc.bbox,
+      corridor_lines: gc.line ? [gc.line] : undefined,
+      source: gc.is_pilot_node ? "verified-pilot-node" : "verified-global-corridor",
+    });
+  }
+
   async function renderGoogleOverlays() {
     if (!state.gmap || state.basemap !== "google") return;
     state.gmapMarkers.forEach((m) => { m.map = null; });
@@ -1100,20 +1178,66 @@
     state.gmapOverlays = [];
 
     try {
-      const { Circle, Polyline, Rectangle } = await window.google.maps.importLibrary("maps");
-      const { AdvancedMarkerElement } = await window.google.maps.importLibrary("marker");
+      if (!gmapLibsCache) {
+        const [{ Circle, Polyline, Rectangle }, { AdvancedMarkerElement }] = await Promise.all([
+          window.google.maps.importLibrary("maps"),
+          window.google.maps.importLibrary("marker"),
+        ]);
+        gmapLibsCache = { Circle, Polyline, Rectangle, AdvancedMarkerElement };
+      }
+      const { Circle, Polyline, Rectangle, AdvancedMarkerElement } = gmapLibsCache;
+      const zoom = state.gmap.getZoom() ?? 2;
+      const isGlobalScale = zoom < 11;
+      const zoomScale = Math.min(900, Math.pow(2, Math.max(0, 14 - zoom)));
+      const globalHubs = state.data?.globalCorridors || state.data?.layers?.global_corridors || [];
 
-      if (state.showCorridors && state.data?.layers?.roads) {
-        state.data.layers.roads.forEach((r) => {
-          const line = new Polyline({
-            path: r.line.map(([lat, lng]) => ({ lat, lng })),
-            strokeColor: "#5c769d",
-            strokeOpacity: 0.72,
-            strokeWeight: r.class === "arterial" ? 5 : 3,
-            map: state.gmap,
-          });
-          state.gmapOverlays.push(line);
+      if (state.showCorridors) {
+        globalHubs.forEach((gc) => {
+          const lineCoords = Array.isArray(gc.line) ? gc.line : [];
+          if (lineCoords.length > 1) {
+            const line = new Polyline({
+              path: lineCoords.map(([lat, lng]) => ({ lat, lng })),
+              strokeColor: gc.is_pilot_node ? "#C8A96B" : "#4E86C6",
+              strokeOpacity: 0.85,
+              strokeWeight: gc.is_pilot_node ? 5 : 4,
+              map: state.gmap,
+            });
+            state.gmapOverlays.push(line);
+          }
+
+          if (isGlobalScale || !gc.is_pilot_node) {
+            const hub = document.createElement("div");
+            hub.style.width = gc.is_pilot_node ? "16px" : "12px";
+            hub.style.height = gc.is_pilot_node ? "16px" : "12px";
+            hub.style.borderRadius = "50%";
+            hub.style.border = gc.is_pilot_node ? "2.5px solid #F4F3EF" : "2px solid #C8A96B";
+            hub.style.background = gc.is_pilot_node ? "#C8A96B" : "#080F1D";
+            hub.style.boxShadow = "0 2px 8px rgba(0,0,0,0.5)";
+            hub.style.cursor = "pointer";
+            hub.title = `${gc.city}, ${gc.country} · ${gc.name} (Risk ${gc.risk_score ?? 45}/100)`;
+            const hubMarker = new AdvancedMarkerElement({
+              map: state.gmap,
+              position: { lat: gc.lat, lng: gc.lon },
+              title: hub.title,
+            });
+            hubMarker.append(hub);
+            hubMarker.addListener("click", () => selectGlobalCorridor(gc));
+            state.gmapMarkers.push(hubMarker);
+          }
         });
+
+        if (state.data?.layers?.roads) {
+          state.data.layers.roads.forEach((r) => {
+            const line = new Polyline({
+              path: r.line.map(([lat, lng]) => ({ lat, lng })),
+              strokeColor: "#5c769d",
+              strokeOpacity: 0.72,
+              strokeWeight: r.class === "arterial" ? 5 : 3,
+              map: state.gmap,
+            });
+            state.gmapOverlays.push(line);
+          });
+        }
       }
 
       if (state.showCorridors && state.searchedCorridor) {
@@ -1146,6 +1270,20 @@
       }
 
       if (state.showHeatmap) {
+        if (isGlobalScale) {
+          globalHubs.forEach((gc) => {
+            const w = Math.max(0.3, Math.min(0.95, Number(gc.risk_score || 42) / 100));
+            const c = new Circle({
+              center: { lat: gc.lat, lng: gc.lon },
+              radius: (95 + w * 130) * zoomScale,
+              strokeWeight: 0,
+              fillColor: w >= 0.55 ? "#D97757" : "#C8A96B",
+              fillOpacity: 0.24 + w * 0.2,
+              map: state.gmap,
+            });
+            state.gmapOverlays.push(c);
+          });
+        }
         getActiveHeatmapPoints().forEach(([lat, lng, weight]) => {
           const c = new Circle({
             center: { lat, lng },
@@ -1160,6 +1298,23 @@
       }
 
       if (state.showPredictions) {
+        if (isGlobalScale) {
+          globalHubs.forEach((gc) => {
+            const rs = Number(gc.risk_score || 42);
+            const c = new Circle({
+              center: { lat: gc.lat, lng: gc.lon },
+              radius: (155 + rs * 1.5) * zoomScale,
+              strokeColor: "#8F7BD1",
+              strokeOpacity: 0.78,
+              strokeWeight: 1.5,
+              fillColor: "#8F7BD1",
+              fillOpacity: 0.14,
+              map: state.gmap,
+            });
+            c.addListener("click", () => selectGlobalCorridor(gc));
+            state.gmapOverlays.push(c);
+          });
+        }
         getActivePredictedZones().forEach((z) => {
           const c = new Circle({
             center: { lat: z.lat, lng: z.lon },
@@ -1204,12 +1359,14 @@
   }
 
   function initMap(layers) {
-    const [minLat, minLon, maxLat, maxLon] = layers.bbox;
-    const bounds = L.latLngBounds([minLat, minLon], [maxLat, maxLon]);
+    const gBbox = layers.global_bbox || [-48, -145, 62, 165];
+    const bounds = L.latLngBounds([gBbox[0], gBbox[1]], [gBbox[2], gBbox[3]]);
     const map = L.map("leafletMap", {
       zoomControl: true,
       preferCanvas: true,
-    }).fitBounds(bounds.pad(0.08));
+      minZoom: 2,
+      worldCopyJump: true,
+    }).fitBounds(bounds, { maxZoom: 3 });
 
     L.control.scale({ metric: true, imperial: false }).addTo(map);
     state.map = map;
@@ -1218,6 +1375,11 @@
     state.predictLayer = L.layerGroup().addTo(map);
     state.markerLayer = L.layerGroup().addTo(map);
     state.userLayer = L.layerGroup().addTo(map);
+
+    map.on("zoomend", () => {
+      drawHeatmap();
+      drawPredictions();
+    });
 
     const mapEl = document.getElementById("leafletMap");
     mapEl.addEventListener("keydown", (e) => {
@@ -1279,7 +1441,7 @@
     });
     state.tileLayer.on("tileload", () => {
       loadedTiles++;
-      if (loadedTiles === 1) {
+      if (loadedTiles === 1 && !state.searchedCorridor) {
         const note = document.getElementById("mapnote");
         if (note && state.data?.layers?.note) note.textContent = state.data.layers.note;
       }
@@ -1299,6 +1461,30 @@
     if (state.heatLayer) {
       state.heatLayer.clearLayers();
       if (state.showHeatmap) {
+        const isGlobalZoom = state.map ? state.map.getZoom() < 11 : true;
+        if (isGlobalZoom) {
+          const hubs = state.data?.globalCorridors || state.data?.layers?.global_corridors || [];
+          hubs.forEach((gc) => {
+            const w = Math.max(0.3, Math.min(0.95, Number(gc.risk_score || 42) / 100));
+            const color = w >= 0.55 ? "#D97757" : "#C8A96B";
+            L.circleMarker([gc.lat, gc.lon], {
+              radius: 14 + w * 14,
+              color,
+              weight: 0,
+              fillColor: color,
+              fillOpacity: 0.18 + w * 0.14,
+              interactive: false,
+            }).addTo(state.heatLayer);
+            L.circleMarker([gc.lat, gc.lon], {
+              radius: 7 + w * 7,
+              color,
+              weight: 0,
+              fillColor: color,
+              fillOpacity: 0.28 + w * 0.16,
+              interactive: false,
+            }).addTo(state.heatLayer);
+          });
+        }
         getActiveHeatmapPoints().forEach(([lat, lon, weight]) => {
           const color = weight >= 0.65 ? "#D97757" : "#C8A96B";
           L.circle([lat, lon], {
@@ -1327,6 +1513,26 @@
     if (state.predictLayer) {
       state.predictLayer.clearLayers();
       if (state.showPredictions) {
+        const isGlobalZoom = state.map ? state.map.getZoom() < 11 : true;
+        if (isGlobalZoom) {
+          const hubs = state.data?.globalCorridors || state.data?.layers?.global_corridors || [];
+          hubs.forEach((gc) => {
+            const rs = Number(gc.risk_score || 42);
+            const ring = L.circleMarker([gc.lat, gc.lon], {
+              radius: 11 + rs * 0.14,
+              color: "#8F7BD1",
+              weight: 1.5,
+              dashArray: "4 4",
+              fillColor: "#8F7BD1",
+              fillOpacity: 0.14,
+            });
+            ring.bindTooltip(
+              `Predicted Risk: ${gc.corridor || gc.name} (${rs}/100 in ${gc.predicted_window_days || 14}d · ${gc.verified_nearby_count ?? 0} verified nearby)`,
+            );
+            ring.on("click", () => selectGlobalCorridor(gc));
+            ring.addTo(state.predictLayer);
+          });
+        }
         getActivePredictedZones().forEach((z) => {
           const c = L.circle([z.lat, z.lon], {
             radius: 140 + z.risk_score * 1.4,
@@ -1349,6 +1555,30 @@
     if (!state.corridorLayer) return;
     state.corridorLayer.clearLayers();
     if (state.showCorridors) {
+      const hubs = state.data?.globalCorridors || layers.global_corridors || [];
+      hubs.forEach((gc) => {
+        if (Array.isArray(gc.line) && gc.line.length > 1) {
+          L.polyline(gc.line, {
+            color: gc.is_pilot_node ? "#C8A96B" : "#4E86C6",
+            weight: gc.is_pilot_node ? 5 : 4,
+            opacity: 0.85,
+          }).bindTooltip(`${gc.name} · ${gc.city}, ${gc.country} (${gc.road_class || gc.class})`, { sticky: true }).addTo(state.corridorLayer);
+        }
+        const m = L.circleMarker([gc.lat, gc.lon], {
+          radius: gc.is_pilot_node ? 7 : 5,
+          color: gc.is_pilot_node ? "#F4F3EF" : "#C8A96B",
+          weight: 2,
+          fillColor: gc.is_pilot_node ? "#C8A96B" : "#080F1D",
+          fillOpacity: 0.95,
+        });
+        m.bindTooltip(
+          `<b>${esc(gc.city)}, ${esc(gc.country)}</b><br>${esc(gc.name)} · ${gc.verified_nearby_count ?? 0} verified record(s)`,
+          { direction: "top" },
+        );
+        m.on("click", () => selectGlobalCorridor(gc));
+        m.addTo(state.corridorLayer);
+      });
+
       const [minLat, minLon, maxLat, maxLon] = layers.bbox;
       L.rectangle([[minLat, minLon], [maxLat, maxLon]], {
         color: "#C8A96B",
@@ -1418,11 +1648,17 @@
     const all = state.data?.problems || [];
     return all.filter((p) => {
       if (state.statusFilter !== "ALL" && p.status !== state.statusFilter) return false;
+      if (state.queueRegion && state.queueRegion !== "ALL") {
+        if ((p.region || "South Asia") !== state.queueRegion) return false;
+      }
       if (state.queueQuery) {
         const q = state.queueQuery.toLowerCase();
         if (
           !p.id.toLowerCase().includes(q) &&
           !String(p.road || "").toLowerCase().includes(q) &&
+          !String(p.city || "").toLowerCase().includes(q) &&
+          !String(p.country || "").toLowerCase().includes(q) &&
+          !String(p.region || "").toLowerCase().includes(q) &&
           !String(p.severity || "").toLowerCase().includes(q) &&
           !String(p.department || "").toLowerCase().includes(q)
         ) {
@@ -1501,9 +1737,9 @@
 
   function updateLiveContextPanel() {
     const u = state.userLoc;
-    document.getElementById("liveCoords").textContent =
-      `${u.lat.toFixed(5)}° N, ${u.lon.toFixed(5)}° E` +
-      (u.accuracy ? ` · ±${Math.round(u.accuracy)} m` : " · Pilot reference");
+    document.getElementById("liveCoords").textContent = u.isLive
+      ? `${u.lat.toFixed(5)}° N, ${u.lon.toFixed(5)}° E` + (u.accuracy ? ` · ±${Math.round(u.accuracy)} m` : "")
+      : `20.00000° N, 15.00000° E · Global network view (${state.data?.globalCorridors?.length || 13} hubs)`;
 
     const active = (state.data?.problems || []).filter((p) => p.status !== "VERIFIED_COMPLETE");
     let nearestLine = "";
@@ -1582,7 +1818,7 @@
       <div>
         <div class="meta-line">${esc(p.id)} · ${esc((p.category || "pothole").replaceAll("_", " "))} · ${esc(p.stage_label || statusLabel(p.status))}</div>
         <h3>Priority ${p.priority} <span style="font-size:18px;color:var(--cd-muted)">/ 100 (${esc(det ? det.band : "scored")})</span></h3>
-        <div class="meta-line" id="inspStreet">${esc(p.road)}</div>
+        <div class="meta-line" id="inspStreet">${esc(p.road)} · ${esc(p.city || "Ahmedabad")}, ${esc(p.country || "India")} (${esc(p.region || "South Asia")})</div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
           ${p.is_emergency ? `<span class="tag-flag tag-emergency">EMERGENCY · 4H SLA</span>` : ""}
           ${p.sla_breached ? `<span class="tag-flag tag-sla-breach">SLA BREACHED (${p.sla_hours}h)</span>` : `<span class="tag-flag">SLA ${p.sla_hours || 48}h</span>`}
@@ -1728,7 +1964,7 @@
     if (geo && state.selectedId === id) {
       const area = geo.neighbourhood ? ` · ${geo.neighbourhood}` : "";
       const el = document.getElementById("inspStreet");
-      if (el) el.textContent = `${geo.road}${area}`;
+      if (el) el.textContent = `${geo.road}${area} · ${p.city || "Ahmedabad"}, ${p.country || "India"} (${p.region || "South Asia"})`;
     }
   }
 
@@ -1745,7 +1981,25 @@
 
     const tbody = document.querySelector("#ptable tbody");
     if (rows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--cd-muted);padding:28px">No road defects match the current filter.</td></tr>`;
+      const regionNotice = state.queueRegion && state.queueRegion !== "ALL"
+        ? `No verified citizen defects recorded in <strong>${esc(state.queueRegion)}</strong> yet — live corridor telemetry &amp; 30-day risk forecasting remain active on the Global Map (non-simulated).`
+        : "No road defects match the current filter.";
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--cd-muted);padding:28px">${regionNotice}<div style="margin-top:10px"><button class="btn-ghost" type="button" id="resetQueueFiltersBtn">Show All Verified Defects</button></div></td></tr>`;
+      const rBtn = document.getElementById("resetQueueFiltersBtn");
+      if (rBtn) {
+        rBtn.addEventListener("click", () => {
+          state.queueRegion = "ALL";
+          state.queueQuery = "";
+          state.statusFilter = "ALL";
+          const rf = document.getElementById("queueRegionFilter");
+          const qf = document.getElementById("queueFilter");
+          if (rf) rf.value = "ALL";
+          if (qf) qf.value = "";
+          document.querySelectorAll("#statusFilters .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.status === "ALL"));
+          renderMarkers();
+          renderQueue();
+        });
+      }
       return;
     }
 
@@ -1757,10 +2011,11 @@
         : p.sla_breached
           ? `<span class="tag-flag tag-sla-breach">SLA LATE</span>`
           : `<span class="tag-flag">${p.sla_hours || 48}h SLA</span>`;
-      return `<tr data-id="${esc(p.id)}" tabindex="0" role="button" aria-label="Inspect defect ${esc(p.id)} on ${esc(p.road)}, priority ${p.priority}" class="${p.id === state.selectedId ? "selected-row" : ""}">
+      const cityTag = `${p.city || "Ahmedabad"}, ${p.country || "India"} · ${p.region || "South Asia"}`;
+      return `<tr data-id="${esc(p.id)}" tabindex="0" role="button" aria-label="Inspect defect ${esc(p.id)} on ${esc(p.road)}, ${esc(cityTag)}, priority ${p.priority}" class="${p.id === state.selectedId ? "selected-row" : ""}">
         <td class="mono">${i + 1}</td>
         <td><strong style="color:var(--cd-ivory)">${esc(p.id)}</strong><br><span class="meta-line">${esc((p.category || "pothole").replaceAll("_", " "))} · ${esc(p.severity)}</span></td>
-        <td>${esc(p.road)}<br><span class="meta-line">${fmtDist(dist)} away</span></td>
+        <td>${esc(p.road)}<br><span class="meta-line">${esc(cityTag)} · ${fmtDist(dist)}</span></td>
         <td><span class="swatch" style="background:${color};margin-right:6px" aria-hidden="true"></span>${esc(p.stage_label || statusLabel(p.status))}<br>${slaTag}</td>
         <td style="font-size:13px">${esc(p.department || "Road Engineering")}</td>
         <td>${p.trust === "CONFIRMED" ? "Confirmed" : "Unverified"} · <span class="mono">${p.n_reporters} rep / ${p.upvotes ?? p.n_reporters} votes</span></td>
@@ -1781,33 +2036,97 @@
   }
 
   function renderWards(analytics) {
+    const thead = document.querySelector("#wardsTable thead");
     const tbody = document.querySelector("#wardsTable tbody");
-    const rows = analytics?.corridors || [];
-    if (rows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" style="color:var(--cd-muted)">Corridor analytics unavailable.</td></tr>`;
-      return;
+    const isGlobal = state.wardsScope === "global" && Array.isArray(analytics?.global_corridors) && analytics.global_corridors.length > 0;
+
+    if (thead) {
+      thead.innerHTML = isGlobal
+        ? `<tr>
+            <th scope="col">Corridor &amp; City</th>
+            <th scope="col">Region</th>
+            <th scope="col" style="text-align:right">Verified</th>
+            <th scope="col" style="text-align:right">Open</th>
+            <th scope="col" style="text-align:right">Claimed</th>
+            <th scope="col" style="text-align:right">SLA Breaches</th>
+            <th scope="col" style="text-align:right">30d Risk</th>
+            <th scope="col" style="text-align:right">Mean Priority</th>
+          </tr>`
+        : `<tr>
+            <th scope="col">Corridor / Ward Segment</th>
+            <th scope="col" style="text-align:right">Total</th>
+            <th scope="col" style="text-align:right">Open / Reopened</th>
+            <th scope="col" style="text-align:right">Claimed</th>
+            <th scope="col" style="text-align:right">Verified</th>
+            <th scope="col" style="text-align:right">SLA Breaches</th>
+            <th scope="col" style="text-align:right">Est. Budget (INR)</th>
+            <th scope="col" style="text-align:right">Mean Priority</th>
+          </tr>`;
     }
-    tbody.innerHTML = rows.map((c) => `
-      <tr>
-        <td style="font-weight:500;color:var(--cd-ivory)">${esc(c.corridor)}</td>
-        <td class="mono" style="text-align:right">${c.total}</td>
-        <td class="mono" style="text-align:right">${c.open + c.reopened}</td>
-        <td class="mono" style="text-align:right">${c.claimed}</td>
-        <td class="mono" style="text-align:right">${c.verified}</td>
-        <td class="mono" style="text-align:right;color:${c.sla_breached > 0 ? "#f4d191" : "var(--cd-muted)"}">${c.sla_breached || 0}</td>
-        <td class="mono" style="text-align:right">${fmtInr(c.estimated_cost_inr || 0)}</td>
-        <td class="mono" style="text-align:right;color:var(--cd-gold)"><strong>${c.mean_priority}</strong></td>
-      </tr>
-    `).join("");
+
+    if (isGlobal) {
+      const globalRows = analytics.global_corridors;
+      tbody.innerHTML = globalRows.map((c) => `
+        <tr data-global-id="${esc(c.id)}" tabindex="0" role="button" aria-label="Focus Global Map on ${esc(c.corridor)}, ${esc(c.city)}">
+          <td style="font-weight:500;color:var(--cd-ivory)">${esc(c.corridor)}<br><span class="meta-line">${esc(c.city)}, ${esc(c.country)} · ${c.is_pilot_node ? "Active Pilot Node" : "Global Telemetry Hub"}</span></td>
+          <td class="meta-line">${esc(c.region)}</td>
+          <td class="mono" style="text-align:right">${c.total}</td>
+          <td class="mono" style="text-align:right">${c.open || 0}</td>
+          <td class="mono" style="text-align:right">${c.claimed || 0}</td>
+          <td class="mono" style="text-align:right;color:${c.sla_breached > 0 ? "#f4d191" : "var(--cd-muted)"}">${c.sla_breached || 0}</td>
+          <td class="mono" style="text-align:right">${c.risk_score}%</td>
+          <td class="mono" style="text-align:right;color:var(--cd-gold)"><strong>${c.mean_priority}</strong></td>
+        </tr>
+      `).join("");
+
+      tbody.querySelectorAll("tr[data-global-id]").forEach((tr) => {
+        const pick = () => {
+          const id = tr.dataset.globalId;
+          const gc = (state.data?.globalCorridors || []).find((x) => x.id === id)
+            || analytics.global_corridors.find((x) => x.id === id);
+          if (gc) selectGlobalCorridor(gc);
+        };
+        tr.addEventListener("click", pick);
+        tr.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            pick();
+          }
+        });
+      });
+    } else {
+      const rows = analytics?.corridors || [];
+      if (rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" style="color:var(--cd-muted)">Corridor analytics unavailable.</td></tr>`;
+      } else {
+        tbody.innerHTML = rows.map((c) => `
+          <tr>
+            <td style="font-weight:500;color:var(--cd-ivory)">${esc(c.corridor)}<br><span class="meta-line">${esc(c.city || "Ahmedabad")}, ${esc(c.country || "India")}</span></td>
+            <td class="mono" style="text-align:right">${c.total}</td>
+            <td class="mono" style="text-align:right">${c.open + c.reopened}</td>
+            <td class="mono" style="text-align:right">${c.claimed}</td>
+            <td class="mono" style="text-align:right">${c.verified}</td>
+            <td class="mono" style="text-align:right;color:${c.sla_breached > 0 ? "#f4d191" : "var(--cd-muted)"}">${c.sla_breached || 0}</td>
+            <td class="mono" style="text-align:right">${fmtInr(c.estimated_cost_inr || 0)}</td>
+            <td class="mono" style="text-align:right;color:var(--cd-gold)"><strong>${c.mean_priority}</strong></td>
+          </tr>
+        `).join("");
+      }
+    }
 
     // Authority & Budget cards + Department table
+    const bNote = document.getElementById("budgetNote");
+    if (bNote && analytics) {
+      bNote.textContent = `${analytics.global_corridors_count || 13} global corridors across ${analytics.regions_count || 9} regions · Active municipal SLA & budget calculator (${analytics.city || "Ahmedabad"} pilot)`;
+    }
+
     const cardsEl = document.getElementById("authorityCards");
     if (cardsEl && analytics) {
       const cards = [
-        [analytics.pending_count ?? 0, "Pending municipal repairs"],
+        [analytics.pending_count ?? 0, `Pending repairs (${analytics.global_corridors_count || 13} corridors)`],
         [analytics.sla_breached_count ?? 0, "Active SLA deadline breaches"],
         [analytics.repeat_failures ?? 0, "Repeat-failure reopenings"],
-        [fmtInr(analytics.estimated_budget_inr || 0), "Estimated active budget"],
+        [fmtInr(analytics.estimated_budget_inr || 0), "Active pilot repair budget"],
       ];
       cardsEl.innerHTML = cards.map((c) => `
         <div class="panel summary-card">
@@ -1841,7 +2160,8 @@
     if (eqNote && equity) {
       const gap = equity.equity_gap_pct ?? 0;
       const cal = (equity.priority_calibration?.shift_notes || [])[0] || "";
-      eqNote.textContent = `Inter-class resolution gap: ${gap}% · ${cal}`;
+      const hubsCount = state.data?.globalCorridors?.length || 13;
+      eqNote.textContent = `Global benchmark (${hubsCount} hubs) · Inter-class resolution gap: ${gap}% · ${cal}`;
     }
     if (eqBody) {
       const classes = equity?.road_class_breakdown || [];
@@ -1861,21 +2181,39 @@
 
     const peerBox = document.getElementById("federationPeersList");
     if (peerBox) {
-      if (Array.isArray(peers) && peers.length > 0) {
-        peerBox.innerHTML = peers.map((peer) =>
-          `<div style="margin-top:4px">• <strong style="color:#0b1220">${esc(peer.node_id)}</strong> (${esc(peer.city)}) · ${esc(peer.status || "active")} · ${esc(peer.endpoint_url)}</div>`
-        ).join("");
-      } else {
-        peerBox.textContent = "Standalone municipal node active (register additional peers via POST /api/v1/federation/peers).";
-      }
+      const hubs = state.data?.globalCorridors || state.data?.layers?.global_corridors || [];
+      const registeredHtml = Array.isArray(peers) && peers.length > 0
+        ? peers.map((peer) =>
+            `<div style="margin-top:4px">• <strong style="color:#0b1220">${esc(peer.node_id)}</strong> (${esc(peer.city)}) · ${esc(peer.status || "active")} · ${esc(peer.endpoint_url)}</div>`
+          ).join("")
+        : `<div style="margin-top:4px">• <strong style="color:#0b1220">${esc(state.data?.stats?.node_id || "ICOS-AMD-PILOT")}</strong> (Ahmedabad, India · Ed25519 Primary Pilot Node) · active</div>`;
+      const globalHubsSummary = hubs.length
+        ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid #ebe9e1"><strong>Monitored Global Corridor Hubs (${hubs.length}):</strong> ${hubs.map((h) => `${esc(h.city)} (${esc(h.country)})`).join(" · ")}</div>`
+        : "";
+      peerBox.innerHTML = registeredHtml + globalHubsSummary;
     }
   }
 
-  function renderDigitalTwinAndPredictions(twin, predictions) {
+  function renderDigitalTwinAndPredictions(twin, predictions, globalTwin) {
     const svg = document.getElementById("digitalTwinSvg");
     const segLabel = document.getElementById("twinSegmentSelected");
-    if (svg && Array.isArray(twin)) {
-      const lanes = twin.slice(0, 7);
+    const titleEl = document.getElementById("twinCanvasTitle");
+    const useGlobal = state.twinScope === "global" && Array.isArray(globalTwin) && globalTwin.length > 0;
+    const sourceSegments = useGlobal ? globalTwin : (Array.isArray(twin) ? twin : []);
+
+    if (titleEl) {
+      titleEl.textContent = useGlobal
+        ? "Global Corridor Isometric Road Twin (PCI)"
+        : "Pilot Streets Isometric Road Twin (PCI)";
+    }
+
+    if (svg && sourceSegments.length > 0) {
+      const lanes = useGlobal ? sourceSegments.slice(0, 13) : sourceSegments.slice(0, 7);
+      const stepY = useGlobal ? 28 : 38;
+      const startY = useGlobal ? 32 : 38;
+      const svgH = Math.max(330, startY + lanes.length * stepY + 18);
+      svg.setAttribute("viewBox", `0 0 640 ${svgH}`);
+
       const colors = { good: "#3BA776", fair: "#C8A96B", critical: "#D97757" };
       svg.innerHTML = `
         <defs>
@@ -1884,18 +2222,19 @@
             <stop offset="100%" stop-color="#050914"/>
           </linearGradient>
         </defs>
-        <rect x="0" y="0" width="640" height="330" rx="10" fill="url(#twinGridBg)" stroke="#1F2A3A"/>
+        <rect x="0" y="0" width="640" height="${svgH}" rx="10" fill="url(#twinGridBg)" stroke="#1F2A3A"/>
         ${lanes.map((seg, i) => {
-          const y = 38 + i * 38;
-          const x = 44 + i * 16;
-          const w = 420 - i * 8;
+          const y = startY + i * stepY;
+          const x = useGlobal ? 28 + (i % 4) * 14 : 44 + i * 16;
+          const w = useGlobal ? 520 - (i % 4) * 10 : 420 - i * 8;
           const fill = colors[seg.condition_band] || "#C8A96B";
-          const pctW = Math.max(24, Math.round((seg.pci_score / 100) * (w - 150)));
+          const pctW = Math.max(24, Math.round((seg.pci_score / 100) * (w - 170)));
+          const label = useGlobal ? `${seg.city}: ${seg.name}` : seg.name;
           return `<g data-twin-idx="${i}" style="cursor:pointer" tabindex="0">
-            <polygon points="${x},${y} ${x + w},${y - 12} ${x + w + 18},${y + 8} ${x + 18},${y + 20}" fill="#131E33" stroke="${fill}" stroke-width="1.5"/>
-            <rect x="${x + 18}" y="${y + 3}" width="${pctW}" height="6" rx="2" fill="${fill}" opacity="0.9"/>
-            <text x="${x + 14}" y="${y - 4}" fill="#F4F3EF" font-family="Manrope, sans-serif" font-size="11" font-weight="600">${esc(seg.name.slice(0, 28))}</text>
-            <text x="${x + w - 8}" y="${y + 4}" text-anchor="end" fill="#D9E0E8" font-family="IBM Plex Mono, monospace" font-size="11">PCI ${seg.pci_score}</text>
+            <polygon points="${x},${y} ${x + w},${y - 10} ${x + w + 14},${y + 7} ${x + 14},${y + 17}" fill="#131E33" stroke="${fill}" stroke-width="1.4"/>
+            <rect x="${x + 16}" y="${y + 2}" width="${pctW}" height="5" rx="2" fill="${fill}" opacity="0.9"/>
+            <text x="${x + 12}" y="${y - 4}" fill="#F4F3EF" font-family="Manrope, sans-serif" font-size="11" font-weight="600">${esc(label.slice(0, 36))}</text>
+            <text x="${x + w - 8}" y="${y + 3}" text-anchor="end" fill="#D9E0E8" font-family="IBM Plex Mono, monospace" font-size="11">PCI ${seg.pci_score}</text>
           </g>`;
         }).join("")}
       `;
@@ -1903,7 +2242,12 @@
         const pick = () => {
           const s = lanes[Number(g.getAttribute("data-twin-idx"))];
           if (s && segLabel) {
-            segLabel.textContent = `${s.name} · PCI ${s.pci_score}/100 · ${s.active_defects} active (${fmtInr(s.estimated_repair_inr)})`;
+            const loc = s.city ? `${s.city}, ${s.country} · ` : "";
+            const costStr = s.estimated_repair_inr > 0 ? ` · ${fmtInr(s.estimated_repair_inr)}` : " · Telemetry monitor";
+            segLabel.textContent = `${loc}${s.name} · PCI ${s.pci_score}/100 · ${s.active_defects} active${costStr}`;
+          }
+          if (s && Number.isFinite(s.lat) && Number.isFinite(s.lon)) {
+            selectGlobalCorridor(s);
           }
         };
         g.addEventListener("click", pick);
@@ -1913,16 +2257,19 @@
 
     const mNote = document.getElementById("predictMoistureNote");
     if (mNote && predictions) {
-      mNote.textContent = `Moisture: ${predictions.moisture_risk} · ${predictions.monsoon_note}`;
+      const globalCount = predictions.global_predicted_zones?.length || 13;
+      mNote.textContent = `Global forecast (${globalCount} corridors) · Pilot moisture: ${predictions.moisture_risk} · ${predictions.monsoon_note}`;
     }
 
     const predBody = document.querySelector("#predTable tbody");
-    const zones = predictions?.predicted_zones || [];
+    const zones = (useGlobal && Array.isArray(predictions?.global_predicted_zones) && predictions.global_predicted_zones.length > 0)
+      ? predictions.global_predicted_zones
+      : (predictions?.predicted_zones || []);
     if (predBody) {
       predBody.innerHTML = zones.length
-        ? zones.map((z) => `
-            <tr>
-              <td style="font-weight:500;color:var(--cd-ivory)">${esc(z.corridor)}</td>
+        ? zones.map((z, idx) => `
+            <tr data-pred-idx="${idx}" tabindex="0" role="button" aria-label="Inspect predictive risk for ${esc(z.corridor)}, ${esc(z.city || "Ahmedabad")}">
+              <td style="font-weight:500;color:var(--cd-ivory)">${esc(z.corridor)}<br><span class="meta-line">${esc(z.city || "Ahmedabad")}, ${esc(z.country || "India")} · ${z.verified_nearby_count ?? 0} verified</span></td>
               <td class="mono" style="text-align:right;color:${z.risk_band === "critical" ? "#f6b6a2" : "var(--cd-gold)"}"><strong>${z.risk_score}%</strong></td>
               <td class="mono" style="text-align:right">${z.predicted_window_days}d</td>
               <td class="mono" style="text-align:right">${fmtInr(z.recommended_preventive_budget_inr)}</td>
@@ -1930,6 +2277,32 @@
             </tr>
           `).join("")
         : `<tr><td colspan="5" style="color:var(--cd-muted)">Predictive telemetry loading…</td></tr>`;
+
+      predBody.querySelectorAll("tr[data-pred-idx]").forEach((tr) => {
+        const pick = () => {
+          const z = zones[Number(tr.dataset.predIdx)];
+          if (z && Number.isFinite(z.lat) && Number.isFinite(z.lon)) {
+            const matchedHub = (state.data?.globalCorridors || []).find((g) => g.id === z.id);
+            selectGlobalCorridor(matchedHub || {
+              name: z.corridor,
+              city: z.city || "Ahmedabad",
+              country: z.country || "India",
+              road_class: z.road_class || "arterial",
+              lat: z.lat,
+              lon: z.lon,
+              bbox: z.bbox,
+              is_pilot_node: z.is_pilot_node,
+            });
+          }
+        };
+        tr.addEventListener("click", pick);
+        tr.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            pick();
+          }
+        });
+      });
     }
   }
 
@@ -1937,10 +2310,10 @@
     const strip = document.getElementById("transparencyStrip");
     if (strip && transparency) {
       const items = [
-        [`${transparency.resolution_rate_pct}%`, "Citywide resolution rate"],
-        [`${transparency.avg_fix_hours}h`, "Mean verified fix time"],
+        [`${transparency.resolution_rate_pct}%`, "Pilot node resolution rate"],
+        [`${transparency.global_corridors_monitored || 13}`, `Global corridors (${transparency.regions_covered || 9} regions)`],
         [`${transparency.sla_compliance_pct}%`, "SLA deadline adherence"],
-        [`${transparency.emergency_open_count}`, "Active 4h emergency dispatches"],
+        [`${transparency.avg_fix_hours}h`, "Mean verified fix time"],
       ];
       strip.innerHTML = items.map((x) => `
         <div class="panel summary-card">
@@ -1951,15 +2324,24 @@
     }
 
     const wBody = document.querySelector("#wardLbTable tbody");
-    if (wBody && transparency?.ward_leaderboard) {
-      wBody.innerHTML = transparency.ward_leaderboard.map((w) => `
-        <tr>
-          <td style="font-weight:500;color:#0b1220">${esc(w.ward)}</td>
-          <td class="mono" style="text-align:right">${w.resolved}</td>
-          <td class="mono" style="text-align:right">${w.pending}</td>
-          <td class="mono" style="text-align:right;color:#7a5f27"><strong>${w.resolution_rate_pct}%</strong></td>
-        </tr>
-      `).join("");
+    const boardRows = (transparency?.global_corridor_board && transparency.global_corridor_board.length > 0)
+      ? transparency.global_corridor_board
+      : (transparency?.ward_leaderboard || []);
+    if (wBody && boardRows.length) {
+      wBody.innerHTML = boardRows.map((w) => {
+        const cityMeta = w.city ? `<br><span class="meta-line">${esc(w.city)}, ${esc(w.country || "")}${w.region ? " · " + esc(w.region) : ""}</span>` : "";
+        const rateText = w.resolution_rate_pct !== null && w.resolution_rate_pct !== undefined
+          ? `${w.resolution_rate_pct}% resolved`
+          : `Benchmark · ${w.risk_score}% risk`;
+        return `
+          <tr>
+            <td style="font-weight:500;color:#0b1220">${esc(w.ward)}${cityMeta}</td>
+            <td class="mono" style="text-align:right">${w.resolved}</td>
+            <td class="mono" style="text-align:right">${w.pending}</td>
+            <td class="mono" style="text-align:right;color:#7a5f27"><strong>${esc(rateText)}</strong></td>
+          </tr>
+        `;
+      }).join("");
     }
 
     renderCitizenLeaderboard(baseContributors || [], []);
@@ -1972,6 +2354,8 @@
     for (const r of nodeRows) {
       mergedMap.set(r.uid, {
         display_name: r.display_name,
+        city: r.city || "Ahmedabad, IN",
+        region: r.region || "South Asia",
         badge: r.badge,
         verified_count: r.verified_count || 0,
         points: r.points || 0,
@@ -1980,6 +2364,8 @@
     for (const f of firestoreRows) {
       mergedMap.set(f.uid, {
         display_name: f.displayName || f.uid,
+        city: f.city || "Global Citizen",
+        region: f.region || "",
         badge: f.badge || "Civic Reporter",
         verified_count: f.verifiedReports || 0,
         points: Number(f.points || 0),
@@ -1988,7 +2374,7 @@
     const merged = Array.from(mergedMap.values()).sort((a, b) => b.points - a.points);
     cBody.innerHTML = merged.map((c) => `
       <tr>
-        <td style="font-weight:500;color:#0b1220">${esc(c.display_name)}</td>
+        <td style="font-weight:500;color:#0b1220">${esc(c.display_name)}<br><span class="meta-line">${esc(c.city)}${c.region ? " · " + esc(c.region) : ""}</span></td>
         <td class="meta-line">${esc(c.badge)}</td>
         <td class="mono" style="text-align:right">${c.verified_count}</td>
         <td class="mono" style="text-align:right;color:#7a5f27"><strong>${c.points} pts</strong></td>
@@ -1998,11 +2384,12 @@
 
   async function refreshAnalytics() {
     try {
-      const [a, tr, pred, twin, lb, eq, peers] = await Promise.all([
+      const [a, tr, pred, twin, globalTwin, lb, eq, peers] = await Promise.all([
         fetch("/api/v1/analytics/wards").then((r) => r.json()),
         fetch("/api/v1/analytics/transparency").then((r) => r.json()),
         fetch("/api/v1/analytics/predictions").then((r) => r.json()),
         fetch("/api/v1/digital-twin/segments").then((r) => r.json()),
+        fetch("/api/v1/digital-twin/segments?scope=global").then((r) => r.json()).catch(() => []),
         fetch("/api/v1/leaderboard").then((r) => r.json()),
         fetch("/api/v1/analytics/equity").then((r) => r.json()),
         fetch("/api/v1/federation/peers").then((r) => r.json()),
@@ -2011,12 +2398,13 @@
       state.data.transparency = tr;
       state.data.predictions = pred;
       state.data.twin = twin;
+      state.data.globalTwin = globalTwin;
       state.data.leaderboard = lb;
       state.data.equity = eq;
       state.data.peers = peers;
       renderWards(a);
       renderEquityAndPeers(eq, peers);
-      renderDigitalTwinAndPredictions(twin, pred);
+      renderDigitalTwinAndPredictions(twin, pred, globalTwin);
       renderTransparencyAndLeaderboards(tr, lb);
       drawHeatmap();
       drawPredictions();
@@ -2106,10 +2494,10 @@
 
   function refreshKpis(stats) {
     const by = stats.problems_by_status || {};
-    const rep = stats.reports_by_decision || {};
+    const corridorCount = state.data?.globalCorridors?.length || state.data?.layers?.global_corridors?.length || 13;
     const tiles = [
-      [stats.problems_total || 0, "Problems mapped"],
-      [rep.accepted || 0, "Accepted citizen reports"],
+      [stats.problems_total || 0, "Verified defects mapped"],
+      [corridorCount, "Global corridors monitored"],
       [by.VERIFIED_COMPLETE || 0, "Independently verified repairs"],
       [stats.audit && stats.audit.ok ? `${stats.audit.length || 0}` : "Alert", stats.audit && stats.audit.ok ? "Audit chain events intact" : "Audit check failed"],
     ];
@@ -2118,10 +2506,25 @@
     ).join("");
   }
 
+  function updateWeatherWidget(weather) {
+    if (!weather) return;
+    const cityTag = weather.city ? `${weather.city}: ` : "";
+    if (weather.source !== "unavailable") {
+      const temp = weather.temperature_c !== null ? `${weather.temperature_c}°C` : "—";
+      const rain = weather.precipitation_probability_pct !== null ? `${weather.precipitation_probability_pct}% 6h rain probability` : "0% rain";
+      const risk = String(weather.road_moisture_risk || "dry").replace("_", " ");
+      document.getElementById("weatherMetrics").textContent = `${cityTag}${temp} · ${rain} · Moisture risk: ${risk}`;
+      document.getElementById("weatherNote").textContent = weather.monsoon_priority_note;
+    } else {
+      document.getElementById("weatherMetrics").textContent = `${cityTag}Weather service offline`;
+      document.getElementById("weatherNote").textContent = weather.monsoon_priority_note || "";
+    }
+  }
+
   function renderAll(d) {
     state.data = d;
     state.mapConfig = d.mapConfig || null;
-    const { stats, layers, problems, weather, stack, analytics, mapConfig, transparency, predictions, twin, leaderboard, equity, peers } = d;
+    const { stats, layers, problems, weather, stack, analytics, mapConfig, transparency, predictions, twin, globalTwin, leaderboard, equity, peers } = d;
     window.ICOSAlerts.checkWatchedUpdates(problems);
     refreshKpis(stats);
 
@@ -2131,25 +2534,16 @@
       bootstrapGoogleMaps(mapConfig);
     }
 
-    document.getElementById("nodeLabel").textContent = `Cloud Dynasty · ${(stats.city || "Ahmedabad")} Pilot Node · ${stats.node_id || ""}`;
-    document.getElementById("foot").textContent = `${stats.node_id || ""} · ${d.live ? "Live Node" : "Static Snapshot"}`;
+    document.getElementById("nodeLabel").textContent = `Cloud Dynasty · Global Corridor Network (${stats.city || "Ahmedabad"} Pilot) · ${stats.node_id || ""}`;
+    document.getElementById("foot").textContent = `${stats.node_id || ""} · Global Network · ${d.live ? "Live Node" : "Static Snapshot"}`;
     document.getElementById("mapnote").textContent = layers.note || "";
 
-    if (weather && weather.source !== "unavailable") {
-      const temp = weather.temperature_c !== null ? `${weather.temperature_c}°C` : "—";
-      const rain = weather.precipitation_probability_pct !== null ? `${weather.precipitation_probability_pct}% 6h rain probability` : "0% rain";
-      const risk = String(weather.road_moisture_risk || "dry").replace("_", " ");
-      document.getElementById("weatherMetrics").textContent = `${temp} · ${rain} · Moisture risk: ${risk}`;
-      document.getElementById("weatherNote").textContent = weather.monsoon_priority_note;
-    } else if (weather) {
-      document.getElementById("weatherMetrics").textContent = "Weather service offline";
-      document.getElementById("weatherNote").textContent = weather.monsoon_priority_note || "";
-    }
+    updateWeatherWidget(weather);
 
     document.getElementById("legend").innerHTML =
       Object.keys(COLORS).map((k) => `<span class="legend-item"><i class="swatch" style="background:${COLORS[k]}" aria-hidden="true"></i>${esc(statusLabel(k))}</span>`).join("") +
       `<span class="legend-item"><i class="swatch" style="background:#D97757" aria-hidden="true"></i>Emergency (4h SLA)</span>` +
-      `<span class="legend-item"><i class="swatch" style="background:#C8A96B;border:1px solid #F4F3EF" aria-hidden="true"></i>Verified Corridor &amp; Field/Quorum Telemetry</span>`;
+      `<span class="legend-item"><i class="swatch" style="background:#4E86C6;border:1px solid #C8A96B" aria-hidden="true"></i>Verified Global Corridors &amp; Telemetry</span>`;
 
     initMap(layers);
     if (mapConfig?.google_maps_api_key) {
@@ -2158,7 +2552,7 @@
     updateLiveContextPanel();
     renderWards(analytics);
     renderEquityAndPeers(equity, peers);
-    renderDigitalTwinAndPredictions(twin, predictions);
+    renderDigitalTwinAndPredictions(twin, predictions, globalTwin);
     renderTransparencyAndLeaderboards(transparency, leaderboard);
     renderStack(stack);
 
@@ -2174,7 +2568,7 @@
     document.getElementById("verified").innerHTML = done.length
       ? done.map((p) => `
           <article class="panel verified-card">
-            <div class="meta-line">${esc(p.id)} · ${esc(p.road)}</div>
+            <div class="meta-line">${esc(p.id)} · ${esc(p.road)} · ${esc(p.city || "Ahmedabad")}, ${esc(p.country || "India")}</div>
             <h3>Repair verified</h3>
             <div style="font-size:13px;color:#33405a">${p.verification_basis === "field_verifier" ? "Independent field verifier" : "Community quorum"} · ${esc(p.severity)} original severity · ${p.n_reporters} reporter(s)</div>
           </article>
@@ -2212,9 +2606,33 @@
       return;
     }
     if (state.data?.layers) {
+      const gBbox = state.data.layers.global_bbox || [-48, -145, 62, 165];
+      if (state.map) {
+        state.map.fitBounds(L.latLngBounds([gBbox[0], gBbox[1]], [gBbox[2], gBbox[3]]), { maxZoom: 3 });
+      }
+      if (state.gmap) {
+        state.gmap.setCenter({ lat: 20, lng: 15 });
+        state.gmap.setZoom(2);
+      }
+    }
+  }
+
+  function fitPilotNode() {
+    state.searchedCorridor = null;
+    if (searchInput) searchInput.value = "";
+    if (searchResults) searchResults.style.display = "none";
+    if (state.data?.weather) updateWeatherWidget(state.data.weather);
+    if (state.data?.layers) {
       const [minLat, minLon, maxLat, maxLon] = state.data.layers.bbox;
-      if (state.map) state.map.fitBounds(L.latLngBounds([minLat, minLon], [maxLat, maxLon]).pad(0.08));
-      if (state.gmap) state.gmap.fitBounds({ north: maxLat, south: minLat, east: maxLon, west: minLon });
+      if (state.map) state.map.fitBounds(L.latLngBounds([minLat, minLon], [maxLat, maxLon]).pad(0.08), { maxZoom: 17 });
+      if (state.gmap) {
+        state.gmap.fitBounds({ north: maxLat, south: minLat, east: maxLon, west: minLon });
+      }
+      drawCorridors(state.data.layers);
+      drawHeatmap();
+      drawPredictions();
+      const noteEl = document.getElementById("mapnote");
+      if (noteEl && state.data.layers.note) noteEl.textContent = state.data.layers.note;
     }
   }
 
@@ -2235,6 +2653,7 @@
 
   document.getElementById("liveGpsBtn").addEventListener("click", requestLiveLocation);
   document.getElementById("trackToggleBtn").addEventListener("click", toggleLiveTracking);
+  document.getElementById("fitPilotNodeBtn").addEventListener("click", fitPilotNode);
   document.getElementById("fitPilotBtn").addEventListener("click", fitActiveBounds);
   document.getElementById("toggleCorridorsBtn").addEventListener("click", (e) => {
     state.showCorridors = !state.showCorridors;
@@ -2273,12 +2692,31 @@
     renderMarkers();
     renderQueue();
   });
+  document.getElementById("queueRegionFilter").addEventListener("change", (e) => {
+    state.queueRegion = e.target.value || "ALL";
+    renderMarkers();
+    renderQueue();
+  });
   document.getElementById("queueSort").addEventListener("change", (e) => {
     state.queueSort = e.target.value;
     renderQueue();
   });
+  document.querySelectorAll("#corridorAnalyticsScope .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.wardsScope = btn.dataset.scope || "global";
+      document.querySelectorAll("#corridorAnalyticsScope .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      if (state.data?.analytics) renderWards(state.data.analytics);
+    });
+  });
+  document.querySelectorAll("#twinScopeSwitch .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.twinScope = btn.dataset.scope || "global";
+      document.querySelectorAll("#twinScopeSwitch .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      renderDigitalTwinAndPredictions(state.data?.twin, state.data?.predictions, state.data?.globalTwin);
+    });
+  });
 
-  // Search with Google Places AutocompleteSuggestion (when key active & not quota-halted) + verified OSM Nominatim corridors
+  // Search with Google Places AutocompleteSuggestion (when key active & not quota-halted) + verified OSM Nominatim global corridors
   const searchForm = document.getElementById("searchForm");
   const searchInput = document.getElementById("searchInput");
   const searchResults = document.getElementById("searchResults");
@@ -2320,7 +2758,7 @@
 
     if (!corridorLines && item.name) {
       try {
-        const shortName = String(item.name).split(",")[0].trim();
+        const shortName = String(item.name).split(",").slice(0, 2).join(", ").trim();
         if (shortName.length >= 2) {
           const osmItems = await fetch(`/api/v1/city/search?q=${encodeURIComponent(shortName)}`).then((r) => r.json());
           if (Array.isArray(osmItems) && osmItems.length > 0) {
@@ -2343,17 +2781,39 @@
 
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
 
-    let telemetry = null;
-    try {
-      const qs = new URLSearchParams({
-        lat: String(lat),
-        lon: String(lon),
-        name: String(item.name || `${lat.toFixed(4)}, ${lon.toFixed(4)}`),
-      });
-      if (roadClass) qs.set("road_class", roadClass);
-      const resp = await fetch(`/api/v1/city/corridor?${qs.toString()}`);
-      if (resp.ok) telemetry = await resp.json();
-    } catch {}
+    const [telemetry, localWeather] = await Promise.all([
+      (async () => {
+        try {
+          const qs = new URLSearchParams({
+            lat: String(lat),
+            lon: String(lon),
+            name: String(item.name || `${lat.toFixed(4)}, ${lon.toFixed(4)}`),
+          });
+          if (roadClass) qs.set("road_class", roadClass);
+          const resp = await fetch(`/api/v1/city/corridor?${qs.toString()}`);
+          return resp.ok ? await resp.json() : null;
+        } catch {
+          return null;
+        }
+      })(),
+      (async () => {
+        try {
+          const qs = new URLSearchParams({
+            lat: String(lat),
+            lon: String(lon),
+            label: String(item.name || `${lat.toFixed(2)}, ${lon.toFixed(2)}`).split(",")[0].trim(),
+          });
+          const resp = await fetch(`/api/v1/city/weather?${qs.toString()}`);
+          return resp.ok ? await resp.json() : null;
+        } catch {
+          return null;
+        }
+      })(),
+    ]);
+
+    if (localWeather) {
+      updateWeatherWidget(localWeather);
+    }
 
     state.searchedCorridor = {
       name: item.name,
@@ -2392,7 +2852,7 @@
     }
     searchResults.style.display = "block";
     if (isSubmit) {
-      searchResults.innerHTML = `<button type="button" disabled>Searching Ahmedabad streets…</button>`;
+      searchResults.innerHTML = `<button type="button" disabled>Searching global cities, streets &amp; corridors…</button>`;
     }
 
     const candidates = [];
@@ -2403,9 +2863,8 @@
           state.placesSessionToken = new AutocompleteSessionToken();
         }
         const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions({
-          input: q + " Ahmedabad",
+          input: q,
           sessionToken: state.placesSessionToken,
-          locationBias: { center: { lat: 23.039, lng: 72.56 }, radius: 15000 },
         });
         for (const s of (suggestions || []).slice(0, 4)) {
           if (s.placePrediction) {
@@ -2436,7 +2895,7 @@
     }
 
     if (candidates.length === 0) {
-      searchResults.innerHTML = `<button type="button" disabled>No matching streets or landmarks found.</button>`;
+      searchResults.innerHTML = `<button type="button" disabled>No matching global streets or landmarks found.</button>`;
       return;
     }
 
@@ -2467,6 +2926,7 @@
       searchResults.style.display = "none";
       if (state.searchedCorridor) {
         state.searchedCorridor = null;
+        if (state.data?.weather) updateWeatherWidget(state.data.weather);
         if (state.data?.layers) drawCorridors(state.data.layers);
         drawHeatmap();
         drawPredictions();

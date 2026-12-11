@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Crew Field Portal — Infinity City OS</title>
-<meta name="description" content="Municipal field crew workflow for Ahmedabad road defect repairs: task dispatch, GPS distance lock, after-repair photo verification, and automatic 4-check scene matching.">
+<meta name="description" content="Municipal field crew dispatch workflow for Infinity City OS global corridor operations: task assignment, GPS distance lock, after-repair photo verification, and automatic 4-check scene matching.">
 <meta name="theme-color" content="#080F1D">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
@@ -81,7 +81,7 @@
 
 <main id="main-content">
   <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px">
-    <div class="meta-line" id="crewAuthLine">Field Operations · Ahmedabad West Pilot Crew</div>
+    <div class="meta-line" id="crewAuthLine">Field Operations · Global Municipal Dispatch Crew</div>
     <div style="display:flex;gap:6px;align-items:center" role="group" aria-label="Language switcher">
       <button class="btn-ghost active" type="button" data-lang-btn="en">EN</button>
       <button class="btn-ghost" type="button" data-lang-btn="hi">हिन्दी</button>
@@ -120,7 +120,7 @@
         <thead>
           <tr>
             <th scope="col">Problem</th>
-            <th scope="col">Corridor &amp; Department</th>
+            <th scope="col">Corridor, City &amp; Department</th>
             <th scope="col">Status</th>
             <th scope="col">Material Est.</th>
             <th scope="col" style="text-align:right">Priority</th>
@@ -232,7 +232,7 @@
     tbody.innerHTML = problems.map((p) => `
       <tr class="task-row ${selected?.id === p.id ? "selected-row" : ""}" data-id="${esc(p.id)}" tabindex="0" role="button">
         <td><strong style="color:var(--cd-ivory)">${esc(p.id)}</strong><br><span class="meta-line">${esc((p.damage_class || p.category).replaceAll("_", " "))} · ${esc(p.severity)}</span></td>
-        <td>${esc(p.road)}<br><span class="meta-line">${esc(p.department)}</span></td>
+        <td>${esc(p.road)}<br><span class="meta-line">${esc(p.city || "Ahmedabad")}, ${esc(p.country || "India")} · ${esc(p.department)}</span></td>
         <td>${esc(p.stage_label || p.status)}${p.is_emergency ? `<br><span class="tag-flag tag-emergency">4h EMERG</span>` : ""}</td>
         <td class="mono">~${esc(p.estimated_asphalt_liters ?? 18)} L mix</td>
         <td class="mono" style="text-align:right;color:var(--cd-gold)"><strong>${p.priority}</strong></td>
@@ -263,7 +263,7 @@
     selected = p;
     renderTable();
     $("selTitle").textContent = `${p.id} · ${p.road}`;
-    $("selMeta").textContent = `Status: ${p.status} · Lat ${p.lat.toFixed(5)}, Lon ${p.lon.toFixed(5)} · Material: ~${p.estimated_asphalt_liters ?? 18} L hot-mix`;
+    $("selMeta").textContent = `${p.city || "Ahmedabad"}, ${p.country || "India"} · Status: ${p.status} · Lat ${p.lat.toFixed(5)}, Lon ${p.lon.toFixed(5)} · Material: ~${p.estimated_asphalt_liters ?? 18} L hot-mix`;
     $("assignBox").style.display = p.status === "OPEN" || p.status === "REOPENED" ? "block" : "none";
     $("repairFormBox").style.display = p.status === "ASSIGNED" ? "block" : "none";
     $("checkResults").innerHTML = "";
