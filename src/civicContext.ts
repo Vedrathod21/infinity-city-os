@@ -1,6 +1,6 @@
-import { PILOT_AREA, POIS, ROADS, nearestRoad } from "./cityData.ts";
+import { GLOBAL_CORRIDORS, PILOT_AREA, POIS, ROADS, nearestRoad } from "./cityData.ts";
 import { ValidationError } from "./errors.ts";
-import { validCoord } from "./geo.ts";
+import { haversineM, validCoord } from "./geo.ts";
 import { getResolvedHfVisionModel } from "./multiModel.ts";
 
 const AHMEDABAD_CENTER = { lat: 23.0225, lon: 72.5714 };
@@ -33,7 +33,7 @@ export interface GeocodeResult {
   fallback_reason?: string;
 }
 
-let cachedWeather: { expiresAt: number; value: WeatherContext } | null = null;
+const weatherCache = new Map<string, { expiresAt: number; value: WeatherContext }>();
 const geocodeCache = new Map<string, GeocodeResult>();
 let lastNominatimRequestAt = 0;
 let nominatimQueue: Promise<unknown> = Promise.resolve();
@@ -71,22 +71,49 @@ function classifyMoistureRisk(
   };
 }
 
-export async function getAhmedabadWeather(): Promise<WeatherContext> {
+function resolveWeatherCity(lat: number, lon: number, label?: string): string {
+  const cleaned = label?.trim();
+  if (cleaned) return cleaned;
+  if (
+    PILOT_AREA.contains(lat, lon) ||
+    haversineM(lat, lon, AHMEDABAD_CENTER.lat, AHMEDABAD_CENTER.lon) < 25_000
+  ) {
+    return "Ahmedabad";
+  }
+  let bestCity: string | null = null;
+  let bestDist = 45_000;
+  for (const corr of GLOBAL_CORRIDORS) {
+    const d = haversineM(lat, lon, corr.lat, corr.lon);
+    if (d < bestDist) {
+      bestDist = d;
+      bestCity = corr.city;
+    }
+  }
+  return bestCity || `${lat.toFixed(3)}, ${lon.toFixed(3)}`;
+}
+
+export async function getWeatherAt(lat: number, lon: number, label?: string): Promise<WeatherContext> {
+  if (!validCoord(lat, lon)) {
+    throw new ValidationError("coordinates_invalid", "coordinates_invalid");
+  }
   const now = Date.now();
-  if (cachedWeather && now < cachedWeather.expiresAt) {
-    return { ...cachedWeather.value, source: "open-meteo-cached" };
+  const city = resolveWeatherCity(lat, lon, label);
+  const cacheKey = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+  const cached = weatherCache.get(cacheKey);
+  if (cached && now < cached.expiresAt) {
+    return { ...cached.value, city, source: "open-meteo-cached" };
   }
 
   const url =
     `https://api.open-meteo.com/v1/forecast` +
-    `?latitude=${AHMEDABAD_CENTER.lat}&longitude=${AHMEDABAD_CENTER.lon}` +
+    `?latitude=${encodeURIComponent(lat.toFixed(4))}&longitude=${encodeURIComponent(lon.toFixed(4))}` +
     `&current=temperature_2m,precipitation,rain,weather_code` +
-    `&hourly=precipitation_probability&forecast_days=1&timezone=Asia%2FKolkata`;
+    `&hourly=precipitation_probability&forecast_days=1&timezone=auto`;
 
   try {
     const resp = await fetch(url, {
       headers: { Accept: "application/json", "User-Agent": NOMINATIM_USER_AGENT },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(2500),
     });
     if (!resp.ok) {
       throw new Error(`Open-Meteo HTTP ${resp.status}`);
@@ -116,7 +143,7 @@ export async function getAhmedabadWeather(): Promise<WeatherContext> {
     const value: WeatherContext = {
       source: "open-meteo-live",
       fetched_at: new Date(now).toISOString(),
-      city: "Ahmedabad",
+      city,
       temperature_c: temp,
       precipitation_mm: precip,
       rain_mm: rain,
@@ -125,12 +152,17 @@ export async function getAhmedabadWeather(): Promise<WeatherContext> {
       road_moisture_risk: moisture.risk,
       monsoon_priority_note: moisture.note,
     };
-    cachedWeather = { expiresAt: now + WEATHER_TTL_MS, value };
+    if (weatherCache.size >= 128) {
+      const oldestKey = weatherCache.keys().next().value;
+      if (oldestKey !== undefined) weatherCache.delete(oldestKey);
+    }
+    weatherCache.set(cacheKey, { expiresAt: now + WEATHER_TTL_MS, value });
     return value;
   } catch (err) {
-    if (cachedWeather) {
+    if (cached) {
       return {
-        ...cachedWeather.value,
+        ...cached.value,
+        city,
         source: "open-meteo-cached",
         error: err instanceof Error ? err.message : "upstream_error",
       };
@@ -138,7 +170,7 @@ export async function getAhmedabadWeather(): Promise<WeatherContext> {
     return {
       source: "unavailable",
       fetched_at: new Date(now).toISOString(),
-      city: "Ahmedabad",
+      city,
       temperature_c: null,
       precipitation_mm: null,
       rain_mm: null,
@@ -149,6 +181,10 @@ export async function getAhmedabadWeather(): Promise<WeatherContext> {
       error: err instanceof Error ? err.message : "fetch_failed",
     };
   }
+}
+
+export async function getAhmedabadWeather(): Promise<WeatherContext> {
+  return getWeatherAt(AHMEDABAD_CENTER.lat, AHMEDABAD_CENTER.lon, "Ahmedabad");
 }
 
 async function tryGoogleReverseGeocode(
@@ -221,6 +257,28 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
     throw new ValidationError("coordinates_invalid", "coordinates_invalid");
   }
   const [localRoad] = nearestRoad(lat, lon);
+  const inPilot = PILOT_AREA.contains(lat, lon);
+  let fallbackRoad = localRoad.name;
+  let fallbackNeighbourhood: string | null = inPilot ? "Navrangpura, Ahmedabad" : null;
+
+  if (!inPilot) {
+    let bestCorr = GLOBAL_CORRIDORS[0];
+    let bestDist = Infinity;
+    for (const corr of GLOBAL_CORRIDORS) {
+      const d = haversineM(lat, lon, corr.lat, corr.lon);
+      if (d < bestDist) {
+        bestDist = d;
+        bestCorr = corr;
+      }
+    }
+    if (bestDist <= 30_000) {
+      fallbackRoad = bestCorr.name;
+      fallbackNeighbourhood = `${bestCorr.city}, ${bestCorr.country}`;
+    } else {
+      fallbackRoad = `Corridor @ ${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+    }
+  }
+
   const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
   const hit = geocodeCache.get(key);
   if (hit) {
@@ -230,7 +288,7 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
   let googleQuotaExceeded = false;
   const gmapsKey = getGoogleMapsApiKey();
   const googleGeoOptIn = process.env.GOOGLE_GEOCODING_ENABLED === "1";
-  if (gmapsKey && googleGeoOptIn && PILOT_AREA.contains(lat, lon)) {
+  if (gmapsKey && googleGeoOptIn && inPilot) {
     const gm = await tryGoogleReverseGeocode(lat, lon, localRoad.name, gmapsKey);
     if (gm.quotaExceeded) {
       googleQuotaExceeded = true;
@@ -238,19 +296,6 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
       geocodeCache.set(key, gm.result);
       return gm.result;
     }
-  }
-
-  if (!PILOT_AREA.contains(lat, lon)) {
-    return {
-      lat,
-      lon,
-      road: localRoad.name,
-      neighbourhood: null,
-      display_name: null,
-      source: "local-pilot-fallback",
-      quota_exceeded: googleQuotaExceeded || undefined,
-      fallback_reason: "outside_pilot_area",
-    };
   }
 
   const task = nominatimQueue.then(async (): Promise<GeocodeResult> => {
@@ -270,7 +315,7 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
           Accept: "application/json",
           "User-Agent": NOMINATIM_USER_AGENT,
         },
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(2500),
       });
       if (!resp.ok) {
         throw new Error(`Nominatim HTTP ${resp.status}`);
@@ -283,11 +328,20 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
           suburb?: string;
           neighbourhood?: string;
           city_district?: string;
+          city?: string;
+          town?: string;
+          country?: string;
         };
       };
       const addr = data.address ?? {};
-      const road = addr.road || addr.pedestrian || localRoad.name;
-      const neighbourhood = addr.neighbourhood || addr.suburb || addr.city_district || null;
+      const road = addr.road || addr.pedestrian || fallbackRoad;
+      const neighbourhood =
+        addr.neighbourhood ||
+        addr.suburb ||
+        addr.city_district ||
+        addr.city ||
+        addr.town ||
+        fallbackNeighbourhood;
       const res: GeocodeResult = {
         lat,
         lon,
@@ -303,8 +357,8 @@ export async function reverseGeocodeCivic(lat: number, lon: number): Promise<Geo
       return {
         lat,
         lon,
-        road: localRoad.name,
-        neighbourhood: null,
+        road: fallbackRoad,
+        neighbourhood: fallbackNeighbourhood,
         display_name: null,
         source: "local-pilot-fallback",
         quota_exceeded: googleQuotaExceeded || undefined,
@@ -339,6 +393,22 @@ export async function searchCivicPlaces(rawQuery: string): Promise<SearchPlaceRe
   }
 
   const localMatches: SearchPlaceResult[] = [];
+  for (const corr of GLOBAL_CORRIDORS) {
+    if (
+      corr.name.toLowerCase().includes(cacheKey) ||
+      corr.city.toLowerCase().includes(cacheKey) ||
+      corr.country.toLowerCase().includes(cacheKey) ||
+      corr.region.toLowerCase().includes(cacheKey)
+    ) {
+      localMatches.push({
+        name: `${corr.name} — ${corr.city}, ${corr.country}`,
+        lat: corr.lat,
+        lon: corr.lon,
+        type: `${corr.class} corridor`,
+        source: "local-pilot-fallback",
+      });
+    }
+  }
   for (const poi of POIS) {
     if (poi.name.toLowerCase().includes(cacheKey) || poi.kind.toLowerCase().includes(cacheKey)) {
       localMatches.push({
@@ -370,17 +440,14 @@ export async function searchCivicPlaces(rawQuery: string): Promise<SearchPlaceRe
     }
     lastNominatimRequestAt = Date.now();
 
-    const url =
-      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5` +
-      `&viewbox=72.42,23.16,72.72,22.90&bounded=0` +
-      `&q=${encodeURIComponent(q + ", Ahmedabad")}`;
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=${encodeURIComponent(q)}`;
     try {
       const resp = await fetch(url, {
         headers: {
           Accept: "application/json",
           "User-Agent": NOMINATIM_USER_AGENT,
         },
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(2500),
       });
       if (!resp.ok) {
         throw new Error(`Nominatim HTTP ${resp.status}`);
@@ -404,11 +471,11 @@ export async function searchCivicPlaces(rawQuery: string): Promise<SearchPlaceRe
         }))
         .filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lon) && x.name.length > 0);
 
-      const combined = mapped.length > 0 ? mapped : localMatches;
-      if (mapped.length > 0) {
-        searchCache.set(cacheKey, mapped);
+      const merged = [...localMatches, ...mapped];
+      if (merged.length > 0) {
+        searchCache.set(cacheKey, merged);
       }
-      return combined.slice(0, 6);
+      return merged.slice(0, 6);
     } catch {
       return localMatches.slice(0, 6);
     }

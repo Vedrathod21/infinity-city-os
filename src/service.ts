@@ -5,7 +5,8 @@ import type { WeatherContext } from "./civicContext.ts";
 import { matchScore } from "./duplicates.ts";
 import { Conflict, Forbidden, NotFound, ValidationError } from "./errors.ts";
 import { FederationSigner } from "./federation.ts";
-import { BBox, haversineM, validCoord } from "./geo.ts";
+import { haversineM, validCoord } from "./geo.ts";
+import type { BBox } from "./geo.ts";
 import {
   decodeImage,
   dhash,
@@ -1986,7 +1987,7 @@ export class CityNode {
     for (const f of sorted) {
       if (!this.bbox.contains(f.lat, f.lon)) continue;
       // Match existing short-term dashcam ByteTrack/IoU track first
-      let matchedTrack = activeTracks.find((tr) => {
+      const matchedTrack = activeTracks.find((tr) => {
         const d = haversineM(f.lat, f.lon, tr.last_lat, tr.last_lon);
         const frameGap = Math.abs(f.frame_index - tr.last_frame);
         const boxIou = iouBoxes(f.bbox, tr.last_bbox);
