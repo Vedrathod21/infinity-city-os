@@ -1,38 +1,43 @@
-# Contributing to Infinity City OS
+# Contributing Guidelines
 
-Thank you for helping improve open-source civic road-defect intelligence!
+Thank you for your interest in contributing!
 
-## Local Setup
+## How to Contribute
 
-1. Install Node.js `>= 22`.
-2. Copy `.env.example` to `.env` (leave optional keys empty for zero-key offline/pilot mode).
-3. Install dependencies and start the development server:
+1. Fork the repository.
+2. Clone your fork.
+3. Create a new branch.
+4. Make your changes.
+5. Test your changes.
+6. Commit your changes.
+7. Open a Pull Request.
+
+## Code Guidelines
+
+- Write clean and readable code.
+- Follow existing coding conventions.
+- Add comments where necessary.
+- Update documentation when needed.
+- Test before submitting changes.
+
+### Local Verification Commands
 
 ```bash
-npm install
-npm run dev
-```
-
-Or launch the full container stack (Node 22 app + PostGIS + MinIO):
-
-```bash
-docker compose up --build
-```
-
-## Verification Checklist Before Every PR
-
-Run all checks cleanly before opening a pull request:
-
-```bash
-npx prettier --check "server.ts" "src/**/*.ts" "tests/**/*.ts" "scripts/**/*.ts"
-npm run build
+npm run lint
 npx eslint -c eslint.rules.mjs firestore.rules
 npm test
 npm run test:e2e
+npm run build
 ```
 
-## Security & Privacy Guidelines
+### Security & Privacy Reminders
 
 - Never commit `.env`, API keys, or service-account JSON credentials.
-- All citizen photos must pass `normalizeForStorage()` in `src/imaging.ts` so EXIF GPS/device headers are stripped before storage or AI triage.
-- See `SECURITY.md` for reporting vulnerabilities responsibly.
+- All citizen photos must pass `normalizeForStorage()` in `src/imaging.ts` so EXIF metadata is stripped before storage or external triage.
+- Review [`SECURITY.md`](./SECURITY.md) before reporting vulnerabilities.
+
+## Reporting Issues
+
+Use GitHub Issues (`.github/ISSUE_TEMPLATE/bug_report.md`) to report bugs or suggest features.
+
+Thank you for helping improve this project!

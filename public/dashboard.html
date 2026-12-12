@@ -2546,9 +2546,6 @@
       `<span class="legend-item"><i class="swatch" style="background:#4E86C6;border:1px solid #C8A96B" aria-hidden="true"></i>Verified Global Corridors &amp; Telemetry</span>`;
 
     initMap(layers);
-    if (mapConfig?.google_maps_api_key) {
-      setBasemap("google");
-    }
     updateLiveContextPanel();
     renderWards(analytics);
     renderEquityAndPeers(equity, peers);

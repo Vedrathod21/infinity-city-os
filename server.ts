@@ -511,7 +511,10 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
       const cached = tileCache.get(cacheKey);
       if (cached) {
         res.setHeader("Content-Type", cached.contentType);
-        res.setHeader("Cache-Control", "public, max-age=86400");
+        res.setHeader(
+          "Cache-Control",
+          "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
+        );
         res.setHeader("X-Tile-Source", cartoKey ? "carto-authenticated" : "zero-key-fallback");
         res.send(cached.buf);
         return;
@@ -577,7 +580,10 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
       tileCache.set(cacheKey, { contentType, buf });
 
       res.setHeader("Content-Type", contentType);
-      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.setHeader(
+        "Cache-Control",
+        "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
+      );
       res.setHeader("X-Tile-Source", tileSource);
       res.send(buf);
     } catch (err) {
