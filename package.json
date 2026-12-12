@@ -3,9 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "tsc --noEmit",
+    "build": "tsc --noEmit && node scripts/build_vercel.mjs",
     "start": "node server.ts",
     "lint": "tsc --noEmit --noUnusedLocals --noUnusedParameters && npm run format:check",
     "test": "vitest run",

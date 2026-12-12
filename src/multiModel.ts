@@ -305,7 +305,7 @@ export async function runGeminiVisionCheck(
       status: isDefect ? "confirmed" : "rejected",
       label: isDefect ? "pothole" : "no_pothole",
       category,
-      department: parsed.department?.trim() || defaults.department,
+      department: isEmerg ? defaults.department : parsed.department?.trim() || defaults.department,
       suggested_action: parsed.suggested_action?.trim() || defaults.action,
       is_emergency: isEmerg,
       confidence: Math.round(conf * 1000) / 1000,
@@ -626,13 +626,21 @@ export async function assessWithCascade(
     }
   }
 
-  const finalCategory = geminiVote?.category ?? categoryHint;
+  const finalCategory =
+    options?.categoryHint === "open_manhole" || options?.categoryHint === "road_collapse"
+      ? options.categoryHint
+      : (geminiVote?.category ?? categoryHint);
   const isEmergency = Boolean(emergHint || geminiVote?.is_emergency);
-  const routing = {
-    department:
-      geminiVote?.department ?? defaultDepartmentForCategory(finalCategory, isEmergency).department,
-    action: geminiVote?.suggested_action ?? defaultDepartmentForCategory(finalCategory, isEmergency).action,
-  };
+  const emergencyRouting = defaultDepartmentForCategory(finalCategory, isEmergency);
+  const routing = isEmergency
+    ? {
+        department: emergencyRouting.department,
+        action: geminiVote?.suggested_action ?? emergencyRouting.action,
+      }
+    : {
+        department: geminiVote?.department ?? emergencyRouting.department,
+        action: geminiVote?.suggested_action ?? emergencyRouting.action,
+      };
   if (isEmergency) {
     bestSev = "critical";
   }

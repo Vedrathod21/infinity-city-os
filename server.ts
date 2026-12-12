@@ -55,16 +55,48 @@ import {
   verifyTurnstileIfConfigured,
 } from "./src/validation.ts";
 
-if (fs.existsSync(".env") && typeof process.loadEnvFile === "function") {
+function resolveAppRoot(): string {
+  const candidates: string[] = [];
   try {
-    process.loadEnvFile(".env");
+    if (typeof import.meta !== "undefined" && import.meta.url) {
+      const here = path.dirname(fileURLToPath(import.meta.url));
+      candidates.push(here, path.resolve(here, ".."));
+    }
+  } catch {
+    // Ignore when bundled into environments without import.meta.url
+  }
+  candidates.push(process.cwd(), "/var/task");
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, "public", "dashboard.html"))) {
+      return dir;
+    }
+  }
+  return candidates[0] || process.cwd();
+}
+
+const APP_ROOT = resolveAppRoot();
+const WEB_DIR = path.join(APP_ROOT, "public");
+
+function resolveLeafletDir(): string | null {
+  const candidates = [
+    path.join(APP_ROOT, "node_modules", "leaflet", "dist"),
+    path.join(process.cwd(), "node_modules", "leaflet", "dist"),
+    "/var/task/node_modules/leaflet/dist",
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(dir)) return dir;
+  }
+  return null;
+}
+
+const envPath = path.join(APP_ROOT, ".env");
+if (fs.existsSync(envPath) && typeof process.loadEnvFile === "function") {
+  try {
+    process.loadEnvFile(envPath);
   } catch {
     // ignore malformed .env and rely on environment variables
   }
 }
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const WEB_DIR = path.join(__dirname, "public");
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = "0.0.0.0";
@@ -118,7 +150,7 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
   const metrics = new MetricsRegistry();
   let firebaseProjectId: string | null = null;
   try {
-    const cfgPath = path.join(__dirname, "firebase-applet-config.json");
+    const cfgPath = path.join(APP_ROOT, "firebase-applet-config.json");
     if (fs.existsSync(cfgPath)) {
       const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as { projectId?: string };
       firebaseProjectId = cfg.projectId || null;
@@ -258,7 +290,7 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
   }
 
   app.get("/firebase-applet-config.json", (_req, res) => {
-    const cfgPath = path.join(__dirname, "firebase-applet-config.json");
+    const cfgPath = path.join(APP_ROOT, "firebase-applet-config.json");
     if (!fs.existsSync(cfgPath)) {
       res.status(404).json({ error: "firebase_config_not_found" });
       return;
@@ -281,10 +313,10 @@ export function createApp(options?: { dev?: boolean; node?: CityNode; secret?: B
   });
 
   app.use("/static", express.static(WEB_DIR, { maxAge: "1h" }));
-  app.use(
-    "/vendor/leaflet",
-    express.static(path.join(__dirname, "node_modules", "leaflet", "dist"), { maxAge: "7d" }),
-  );
+  const leafletDir = resolveLeafletDir();
+  if (leafletDir) {
+    app.use("/vendor/leaflet", express.static(leafletDir, { maxAge: "7d" }));
+  }
 
   // ---- auth (dev only) -------------------------------------------------------
   if (dev) {
